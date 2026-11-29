@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Keep the RUSTSEC-2026-0620 audit ignore honest (curve25519-dalek < 5.1.0).
+r"""Keep the RUSTSEC-2026-0620 audit ignore honest (curve25519-dalek < 5.1.0).
 
 The advisory is a scalar multiplication bug in curve25519-dalek's AVX-512
 (IFMA) backend, fixed in 5.1.0. The audit step ignores it, and this check
