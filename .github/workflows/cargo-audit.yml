@@ -36,6 +36,8 @@ jobs:
         run: |
           python3 scripts/ci/check_dalek_avx512.py --self-test
           python3 scripts/ci/check_dalek_avx512.py
+          # Second layer: the probe builds curve25519-dalek, so it runs in ci.yml's rust job,
+          # which has the citrate-chain deploy key the workspace needs.
 
       - name: Run cargo audit
         # The runner validates every exception's expiry/reason and mirrors it
