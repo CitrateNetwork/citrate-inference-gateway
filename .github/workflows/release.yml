@@ -57,7 +57,7 @@ jobs:
           ref: ${{ github.event.inputs.release_tag || github.ref }}
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
         with:
-          toolchain: stable
+          toolchain: 1.98.1 # rust-toolchain.toml channel (check_dalek_avx512.py)
 
       - name: Install Linux build deps
         if: matrix.os == 'linux'
@@ -144,7 +144,7 @@ jobs:
           ref: ${{ github.event.inputs.release_tag || github.ref }}
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
         with:
-          toolchain: stable
+          toolchain: 1.98.1 # rust-toolchain.toml channel (check_dalek_avx512.py)
       # REM-22 — sbom job fetches deps via cargo; needs the chain ssh alias.
       - name: Configure SSH host alias (REM-22)
         env:
