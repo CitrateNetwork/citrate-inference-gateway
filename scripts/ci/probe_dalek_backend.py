@@ -5,25 +5,28 @@ check_dalek_avx512.py reads the build files for settings that could compile the 
 backend of curve25519-dalek 4.x. This probe does not depend on reading them: it builds every
 curve25519-dalek below 5.1.0 in Cargo.lock with the repo's own toolchain, .cargo config and
 the job's environment (RUSTFLAGS and friends are inherited, not set), then fails if
+(the same signals as citrate-comms#73's check_dalek_build.py; keep them in step)
 
-- the build script emitted cfg(nightly) (a nightly compiler), read from cargo's JSON
-  build-script-executed message (a missing message or cfg list fails, so a change in cargo's
-  output fails with a reason instead of passing), or
-- the compiled rlib holds any AVX-512 IFMA backend symbol (backend::vector::ifma, or a
-  spec_avx512ifma_avx512vl function), whatever put it there (a nightly compiler, or
-  RUSTC_BOOTSTRAP with a forced --cfg nightly, which the build script does not see), or
-- the rlib cannot be found, or `nm` shows no curve25519_dalek code
-  in it (fail closed; the probe builds the dev profile, since a release profile with LTO leaves
-  bitcode that nm cannot read).
+1. the build script reported cfg(nightly), or a backend other than serial, fiat or simd, in
+   cargo's JSON build-script-executed message;
+2. the compiled rlib carries AVX-512 IFMA code: a vpmadd52luq/vpmadd52huq instruction
+   (objdump -d) or an ifma symbol (nm -C);
+3. the probe is blind: no build-script message or rlib, no objdump or nm, a target that is not
+   x86_64, or the control fails (the default build must show the AVX2 backend's symbols, so an
+   empty scan means "absent", not "unread").
+
+It builds the dev profile: this workspace's release profile uses LTO, which leaves LLVM bitcode
+in the rlib that objdump and nm cannot read (the AVX2 control would then fail closed). The cfgs
+that select the backend come from the toolchain, RUSTFLAGS and the build script, not from the
+profile.
 
 Measured 2026-11-29 on citrate-core-linux-build (stable 1.98.1, x86_64): the default release
 build of 4.1.3 has 0 IFMA symbols; with RUSTC_BOOTSTRAP=1 and RUSTFLAGS=--cfg=nightly it has
-44 (and the build script still emits no nightly cfg, which is why the symbols are checked).
-The backend exists only on x86_64; for another target the probe says so and passes.
+44 (and the build script still emits no nightly cfg, which is why the code is checked).
 
 Scope: a probe proves the one job it runs in: its toolchain, target, .cargo config and
-environment. Here it runs in one CI job on x86_64 Linux with 1.98.1. A job that builds with
-another toolchain, target or flags needs the probe in that job, with --target for its triple.
+environment. Here that is the dalek-0620 job, x86_64 Linux with the pinned 1.98.1. A build with another
+toolchain, target or flags needs its own run (--target for its triple).
 
 --self-test builds the same crate with RUSTC_BOOTSTRAP=1 and RUSTFLAGS=--cfg=nightly and fails
 unless the probe detects the backend.
@@ -34,6 +37,7 @@ import argparse
 import json
 import os
 import platform
+import shutil
 import re
 import subprocess
 import sys
@@ -41,7 +45,11 @@ from pathlib import Path
 
 ADVISORY = "RUSTSEC-2026-0620"
 FIXED = (5, 1, 0)
-IFMA = re.compile(r"backend::vector::ifma|spec_avx512ifma|avx512ifma", re.IGNORECASE)
+IFMA = re.compile(r"ifma", re.IGNORECASE)
+IFMA_INSN = re.compile(r"\bvpmadd52[lh]uq\b")
+AVX2 = re.compile(r"avx2")
+OK_BACKENDS = {"serial", "fiat", "simd"}
+PROFILE: list[str] = []  # dev: see the docstring
 
 
 def vtuple(v: str) -> tuple[int, ...]:
@@ -57,10 +65,7 @@ def old_versions(lock_path: Path) -> list[str]:
 
 def probe(version: str, target_dir: Path, env: dict, triple: str | None = None) -> list[str]:
     """Build curve25519-dalek@version and return the findings (empty = backend not compiled)."""
-    # The dev profile: a release profile with LTO leaves LLVM bitcode in the rlib, which nm cannot
-    # read. The cfgs that select the backend come from the toolchain, RUSTFLAGS and the build
-    # script, not from the profile.
-    cmd = ["cargo", "build", "--locked", "-p", f"curve25519-dalek@{version}", "--message-format=json"]
+    cmd = ["cargo", "build", "--locked", *PROFILE, "-p", f"curve25519-dalek@{version}", "--message-format=json"]
     if triple:
         cmd += ["--target", triple]
     r = subprocess.run(cmd, env={**env, "CARGO_TARGET_DIR": str(target_dir)}, capture_output=True, text=True)
@@ -80,24 +85,28 @@ def probe(version: str, target_dir: Path, env: dict, triple: str | None = None) 
         if m.get("reason") == "build-script-executed":
             cfgs = m.get("cfgs")
     findings = []
-    if not isinstance(cfgs, list) or not any(c.startswith("curve25519_dalek_backend") for c in cfgs):
-        findings.append(f"curve25519-dalek {version}: cargo reported no build-script cfgs for it (fail closed): {cfgs!r}")
-    elif "nightly" in cfgs:
-        findings.append(f"curve25519-dalek {version}: its build script set cfg(nightly) (a nightly compiler)")
+    if not isinstance(cfgs, list):
+        return [f"curve25519-dalek {version}: blind: cargo reported no build-script message for it"]
     if rlib is None:
-        findings.append(f"curve25519-dalek {version}: no rlib in the build output (fail closed)")
-        return findings
+        return [f"curve25519-dalek {version}: blind: no rlib in the build output"]
+    if "nightly" in cfgs:
+        findings.append(f"curve25519-dalek {version}: its build script set cfg(nightly) (a nightly compiler)")
+    backends = {m.group(1) for c in cfgs if (m := re.fullmatch(r'curve25519_dalek_backend="?([a-z0-9_]+)"?', c))}
+    if not backends or not backends <= OK_BACKENDS:
+        findings.append(f"curve25519-dalek {version}: backend cfg {sorted(backends) or 'missing'} is not one of {sorted(OK_BACKENDS)}")
+    dis = subprocess.run(["objdump", "-d", rlib], capture_output=True, text=True)
+    if dis.returncode != 0:
+        return findings + [f"curve25519-dalek {version}: blind: objdump could not read {rlib}: {dis.stderr[-300:]}"]
+    if IFMA_INSN.search(dis.stdout):
+        findings.append(f"curve25519-dalek {version}: AVX-512 IFMA instructions (vpmadd52*) in {Path(rlib).name}")
     nm = subprocess.run(["nm", "-C", rlib], capture_output=True, text=True)
-    if nm.returncode != 0 or not nm.stdout.strip():
-        findings.append(f"curve25519-dalek {version}: nm could not read {rlib} (fail closed): {nm.stderr[-500:]}")
-        return findings
-    defined = [l for l in nm.stdout.splitlines() if re.match(r"^[0-9a-f]+ [TtWw] .*curve25519_dalek", l)]
-    if not defined:
-        findings.append(f"curve25519-dalek {version}: nm shows no curve25519_dalek code in {rlib}, so it cannot be inspected (fail closed)")
-        return findings
+    if nm.returncode != 0:
+        return findings + [f"curve25519-dalek {version}: blind: nm could not read {rlib}: {nm.stderr[-300:]}"]
     hits = sorted({l.split()[-1] for l in nm.stdout.splitlines() if IFMA.search(l)})
     if hits:
-        findings.append(f"curve25519-dalek {version}: {len(hits)} AVX-512 IFMA backend symbol(s) compiled in, e.g. {hits[0]}")
+        findings.append(f"curve25519-dalek {version}: {len(hits)} AVX-512 IFMA symbol(s) in {Path(rlib).name}, e.g. {hits[0]}")
+    if not AVX2.search(nm.stdout):
+        findings.append(f"curve25519-dalek {version}: control failed: no AVX2 backend symbols, so the scan may be blind")
     return findings
 
 
@@ -110,8 +119,12 @@ def main() -> None:
     args = ap.parse_args()
     arch = args.target.split("-")[0] if args.target else platform.machine()
     if arch not in ("x86_64", "AMD64"):
-        print(f"{ADVISORY} probe: {arch} has no AVX-512 backend in curve25519-dalek; nothing to probe")
-        return
+        print(f"{ADVISORY} probe: blind: must probe an x86_64 target (AVX-512 is x86_64 only), not {arch}")
+        sys.exit(1)
+    for tool in ("cargo", "objdump", "nm"):
+        if shutil.which(tool) is None:
+            print(f"{ADVISORY} probe: blind: {tool} not found")
+            sys.exit(1)
     versions = old_versions(Path(args.lock))
     if not versions:
         print(f"{ADVISORY} probe: no curve25519-dalek below 5.1.0 in {args.lock}: the acceptance is stale, remove it")
@@ -119,9 +132,14 @@ def main() -> None:
     target = Path(args.target_dir)
     if args.self_test:
         env = {**os.environ, "RUSTC_BOOTSTRAP": "1", "RUSTFLAGS": (os.environ.get("RUSTFLAGS", "") + " --cfg=nightly").strip()}
-        missed = [v for v in versions if not any("IFMA" in f for f in probe(v, target / "self-test", env, args.target))]
+        missed = {}
+        for v in versions:
+            found = probe(v, target / "self-test", env, args.target)
+            if not any("IFMA" in f and "control" not in f for f in found):
+                missed[v] = found
         if missed:
-            print(f"{ADVISORY} probe self-test FAILED: the forced backend was not detected for {', '.join(missed)}")
+            print(f"{ADVISORY} probe self-test FAILED: the forced backend was not detected:",
+                  *(f"{v}: {f}" for v, fs in missed.items() for f in (fs or ["no findings"])), sep="\n  ")
             sys.exit(1)
         print(f"{ADVISORY} probe self-test: the forced AVX-512 backend is detected ({', '.join(versions)})")
         return

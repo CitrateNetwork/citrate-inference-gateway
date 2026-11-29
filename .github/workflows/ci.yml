@@ -75,11 +75,51 @@ jobs:
         # PSL-06 fixed: the F-2 saturation test no longer allocates 16 GiB.
         run: cargo test --workspace --locked --jobs 2 -- --test-threads=2
 
-      # RUSTSEC-2026-0620, second layer (the text guard runs in cargo-audit.yml): build
-      # curve25519-dalek 4.x with this job's toolchain, config and environment and fail if its
-      # rlib holds the AVX-512 IFMA backend or its build script saw a nightly compiler. The
-      # self-test forces the backend on and fails unless the probe detects it.
-      - name: RUSTSEC-2026-0620 backend probe
+  # RUSTSEC-2026-0620, second layer (the text guard runs in cargo-audit.yml): build
+  # curve25519-dalek 4.x with this job's toolchain, .cargo config and environment and fail if its
+  # rlib carries AVX-512 IFMA code or symbols, its build script reported cfg(nightly) or a backend
+  # outside serial/fiat/simd, or the probe cannot see (scripts/ci/probe_dalek_backend.py, the same
+  # signals as citrate-core#1045 and citrate-comms#73). The self-test forces the backend on and
+  # must detect it. It proves the pinned 1.98.1 on x86_64 Linux. It runs cargo, so local CI runs
+  # it on Linux only.
+  dalek-0620:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    env:
+      LOCAL_CI_PLATFORMS: linux
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Setup SSH agent (deploy key for citrate-chain)
+        uses: webfactory/ssh-agent@dc588b651fe13675774614f8e6a936a468676387 # v0.9.0
+        with:
+          ssh-private-key: ${{ secrets.CHAIN_DEPLOY_KEY }}
+
+      - name: Configure SSH host alias for citrate-chain
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          ssh-keyscan github.com >> ~/.ssh/known_hosts
+          umask 077
+          echo "${{ secrets.CHAIN_DEPLOY_KEY }}" > ~/.ssh/citrate-chain-readonly
+          chmod 600 ~/.ssh/citrate-chain-readonly
+          cat > ~/.ssh/config <<'SSHEOF'
+          Host github-citrate-chain
+              HostName github.com
+              User git
+              IdentityFile ~/.ssh/citrate-chain-readonly
+              IdentitiesOnly yes
+              StrictHostKeyChecking accept-new
+          SSHEOF
+          chmod 600 ~/.ssh/config
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
+        with:
+          toolchain: 1.98.1 # rust-toolchain.toml channel (check_dalek_avx512.py)
+
+      - name: build probe and its self-test
         run: |
           python3 scripts/ci/probe_dalek_backend.py --self-test
           python3 scripts/ci/probe_dalek_backend.py
