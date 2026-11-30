@@ -6,7 +6,7 @@
 
 [ignore."RUSTSEC-2025-0055"]
 expires = "2026-12-31"
-reason = "tracing-subscriber 0.2.25 is pulled by ark-relations 0.4.0 through citrate-execution (chain pin); citrate-chain main is still on arkworks 0.4, so no fixed version is reachable here. Closing needs the chain arkworks 0.4 -> 0.6 upgrade (chain REM-16b). Renewed 2026-11-28; tracked in #45."
+reason = "tracing-subscriber 0.2.25 is pulled by ark-relations 0.4.0 through citrate-execution (chain pin); citrate-chain main is still on arkworks 0.4, so no fixed version is reachable here. Closing needs the chain arkworks 0.4 -> 0.6 upgrade (chain REM-16b). Renewed 2026-11-28; tracked in #45. Owner-accepted 2026-11-30 (expiry unchanged)."
 
 [ignore."RUSTSEC-2025-0141"]
 expires = "2026-12-31"
@@ -30,11 +30,11 @@ reason = "lru 0.16.4 is transitive through citrate-execution in the pinned chain
 
 [ignore."RUSTSEC-2026-0387"]
 expires = "2027-01-31"
-reason = "crypto-bigint 0.5.5 is required by elliptic-curve 0.13 (k256/p256 0.13); the fix is only in the 0.14 curve line, which the chain pin does not use yet. Same window as the citrate-chain audit.toml exception. Added 2026-11-28; tracked in #45."
+reason = "crypto-bigint 0.5.5 is required by elliptic-curve 0.13 (k256/p256 0.13); the fix is only in the 0.14 curve line, which the chain pin does not use yet. Same window as the citrate-chain audit.toml exception. Added 2026-11-28; tracked in #45. Owner-accepted 2026-11-30 (expiry unchanged)."
 
 [ignore."RUSTSEC-2026-0543"]
 expires = "2026-12-31"
-reason = "chrono 0.4.45 is unmaintained with no fixed release; it is used by gateway keystore/migrate and transitively by citrate-consensus (chain pin). Replacement with time/jiff is tracked in #45. Added 2026-11-28."
+reason = "chrono 0.4.45 is unmaintained with no fixed release; it is used by gateway keystore/migrate and transitively by citrate-consensus (chain pin). Replacement with time/jiff is tracked in #45. Added 2026-11-28. Owner-accepted 2026-11-30 (expiry unchanged)."
 
 [ignore."RUSTSEC-2026-0620"]
 expires = "2027-02-28"
