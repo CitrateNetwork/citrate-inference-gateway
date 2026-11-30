@@ -270,12 +270,19 @@ async fn run_marketplace() -> Result<(), Box<dyn std::error::Error>> {
             inference_router: env::var("CITRATE_GATEWAY_INFERENCE_ROUTER")
                 .unwrap_or_else(|_| ContractAddresses::default().inference_router),
         },
+        // X21: oracle staleness bound in seconds (default 900). env_number
+        // refuses 0 and non-integers at boot.
+        oracle_staleness_seconds: env_number(
+            "CITRATE_GATEWAY_ORACLE_STALENESS_SECONDS",
+            citrate_gateway::freshness::DEFAULT_ORACLE_STALENESS_SECONDS,
+        )?,
     };
 
     tracing::info!(
         chain_id = config.chain_id,
         rpc_url = %config.rpc_url,
         listen_addr = %config.listen_addr,
+        oracle_staleness_seconds = config.oracle_staleness_seconds,
         mode = "marketplace",
         "citrate-inference-gateway starting"
     );

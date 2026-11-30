@@ -103,7 +103,9 @@ async fn spawn_oracle_rpc(oracle: Oracle) -> (String, Arc<AtomicUsize>) {
                         "error": { "code": -32000, "message": "execution reverted" }
                     }))
                 };
-                let ok = |result: Value| JsonResp(json!({ "jsonrpc": "2.0", "id": id, "result": result }));
+                let ok = |result: Value| {
+                    JsonResp(json!({ "jsonrpc": "2.0", "id": id, "result": result }))
+                };
                 match req["method"].as_str() {
                     Some("eth_call") => {
                         let data = req["params"][0]["data"]
@@ -113,9 +115,15 @@ async fn spawn_oracle_rpc(oracle: Oracle) -> (String, Arc<AtomicUsize>) {
                             .to_string();
                         let sel = &data[..8.min(data.len())];
                         if sel == compute_sel {
-                            oracle.compute_block.map(|b| ok(json!(word(b)))).unwrap_or_else(revert)
+                            oracle
+                                .compute_block
+                                .map(|b| ok(json!(word(b))))
+                                .unwrap_or_else(revert)
                         } else if sel == salt_sel {
-                            oracle.salt_block.map(|b| ok(json!(word(b)))).unwrap_or_else(revert)
+                            oracle
+                                .salt_block
+                                .map(|b| ok(json!(word(b))))
+                                .unwrap_or_else(revert)
                         } else if sel == estimate_sel {
                             reads.fetch_add(1, Ordering::SeqCst);
                             ok(json!(word(QUOTED_WEI)))
@@ -212,7 +220,10 @@ async fn unreadable_freshness_refuses_the_quote() {
     oracle.salt_block = None;
     let (url, reads) = spawn_oracle_rpc(oracle).await;
     let result = quote(url).await;
-    assert!(result.is_err(), "unreadable freshness must refuse: {result:?}");
+    assert!(
+        result.is_err(),
+        "unreadable freshness must refuse: {result:?}"
+    );
     assert_eq!(reads.load(Ordering::SeqCst), 0, "price must not be read");
 }
 

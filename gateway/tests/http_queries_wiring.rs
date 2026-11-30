@@ -38,12 +38,24 @@ async fn spawn_mock_rpc(
             let response = response.clone();
             async move {
                 captured.lock().await.push(req.clone());
+                // X21: the oracle freshness check reads the block that last
+                // updated each price track; answer it with a block mined
+                // now so the canned eth_call response is the only variable.
+                let result = if req["method"].as_str() == Some("eth_getBlockByNumber") {
+                    let now = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .expect("clock")
+                        .as_secs();
+                    serde_json::json!({ "timestamp": format!("0x{now:x}") })
+                } else {
+                    response
+                };
                 // Always return `result` even on error; tests only
                 // assert on the success path here.
                 JsonResp(serde_json::json!({
                     "jsonrpc": "2.0",
                     "id": req.get("id").cloned().unwrap_or(serde_json::json!(1)),
-                    "result": response,
+                    "result": result,
                 }))
             }
         }),
@@ -77,10 +89,14 @@ async fn estimate_cost_encodes_selector_and_args() {
 
     // Verify the call shape: eth_call, to pricing oracle, data
     // starts with the selector for estimateJobCost(...) and
-    // contains our model hash.
+    // contains our model hash. X21: it is preceded by the freshness
+    // reads (lastComputeUpdateBlock, lastSaltUpdateBlock, and one block
+    // timestamp, since the canned response makes both tracks block 42),
+    // and the price read is the last call.
     let calls = captured.lock().await;
-    assert_eq!(calls.len(), 1);
-    let call = &calls[0];
+    assert_eq!(calls.len(), 4);
+    assert_eq!(calls[2]["method"].as_str(), Some("eth_getBlockByNumber"));
+    let call = &calls[3];
     assert_eq!(call["method"].as_str(), Some("eth_call"));
     let params = &call["params"][0];
     assert_eq!(

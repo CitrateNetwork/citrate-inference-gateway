@@ -70,6 +70,11 @@ pub struct GatewayConfig {
     /// runs; tests using `build_router_with` inject mock queries
     /// and don't read these.
     pub contracts: ContractAddresses,
+    /// X21: largest age in seconds of an oracle price the gateway quotes or
+    /// charges on (a time bound, not a block count). Default 900 (owner,
+    /// 2026-11-30); 0 is refused and makes every price read fail closed.
+    #[serde(default = "crate::freshness::default_oracle_staleness_seconds")]
+    pub oracle_staleness_seconds: u64,
 }
 
 /// Addresses of the on-chain contracts the gateway queries.
@@ -108,6 +113,7 @@ impl Default for GatewayConfig {
             // SECREM-01 SVC-5 (pre-audit 2026-06-09): loopback default.
             listen_addr: "127.0.0.1:9800".to_string(),
             contracts: ContractAddresses::default(),
+            oracle_staleness_seconds: crate::freshness::DEFAULT_ORACLE_STALENESS_SECONDS,
         }
     }
 }
@@ -122,6 +128,24 @@ mod tests {
         assert_eq!(c.chain_id, 40204);
         assert!(c.rpc_url.contains("8545"));
         assert!(c.listen_addr.contains("9800"));
+        assert_eq!(c.oracle_staleness_seconds, 900);
+    }
+
+    #[test]
+    fn staleness_bound_defaults_to_900_when_absent_from_toml() {
+        let c: GatewayConfig = toml::from_str(
+            r#"
+            chain_id = 40204
+            rpc_url = "http://127.0.0.1:8545"
+            listen_addr = "127.0.0.1:9800"
+            [contracts]
+            model_registry = "0x0000000000000000000000000000000000000001"
+            pricing_oracle = "0x0000000000000000000000000000000000000002"
+            inference_router = "0x0000000000000000000000000000000000000003"
+            "#,
+        )
+        .expect("config parses");
+        assert_eq!(c.oracle_staleness_seconds, 900);
     }
 
     #[test]

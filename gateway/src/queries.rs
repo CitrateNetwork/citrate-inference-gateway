@@ -122,6 +122,11 @@ pub trait ChainQueries: Send + Sync {
     /// Estimate the SALT cost (in wei) for a job with the given
     /// token counts and verification tier. Calls
     /// `ComputePricingOracle.estimateJobCost`.
+    ///
+    /// X21 (ADR oracle v2 section 5): an implementation must fail closed
+    /// with [`GatewayError::PricingUnavailable`] when the price is stale or
+    /// was never set, and must never return a price it has not checked.
+    /// There is no unchecked price read in the gateway.
     async fn estimate_cost(
         &self,
         model_hash: H256,
@@ -188,6 +193,9 @@ pub struct HttpChainQueries {
     rpc_url: String,
     contracts: ContractAddresses,
     http: reqwest::Client,
+    /// X21: largest age (seconds) of an oracle price track that may be
+    /// quoted. 0 refuses every price read.
+    oracle_staleness_seconds: u64,
 }
 
 impl HttpChainQueries {
@@ -200,7 +208,86 @@ impl HttpChainQueries {
                 .timeout(std::time::Duration::from_secs(5))
                 .build()
                 .unwrap_or_default(),
+            oracle_staleness_seconds: crate::freshness::DEFAULT_ORACLE_STALENESS_SECONDS,
         }
+    }
+
+    /// X21: set the oracle staleness bound in seconds (default 900). A 0
+    /// is not a bound: every price read then fails closed.
+    pub fn with_oracle_staleness_seconds(mut self, secs: u64) -> Self {
+        self.oracle_staleness_seconds = secs;
+        self
+    }
+
+    /// X21: read a v1 `ComputePricingOracle` per-track update block
+    /// (`lastComputeUpdateBlock()` / `lastSaltUpdateBlock()`).
+    async fn oracle_track_block(&self, sig: &str) -> Result<u64, GatewayError> {
+        let result = self
+            .eth_call(&self.contracts.pricing_oracle, &selector(sig))
+            .await?;
+        if result.len() != 32 {
+            return Err(GatewayError::PricingUnavailable(format!(
+                "{sig}: expected a 32-byte uint256, got {} bytes",
+                result.len()
+            )));
+        }
+        let block = U256::from_big_endian(&result);
+        if block > U256::from(u64::MAX) {
+            return Err(GatewayError::PricingUnavailable(format!(
+                "{sig}: block number out of range"
+            )));
+        }
+        Ok(block.as_u64())
+    }
+
+    /// X21: timestamp (Unix seconds) of block `number`.
+    async fn block_timestamp(&self, number: u64) -> Result<u64, GatewayError> {
+        let block = self
+            .rpc(
+                "eth_getBlockByNumber",
+                json!([format!("0x{number:x}"), false]),
+            )
+            .await?;
+        block
+            .get("timestamp")
+            .and_then(|v| v.as_str())
+            .and_then(|s| u64::from_str_radix(s.trim_start_matches("0x"), 16).ok())
+            .ok_or_else(|| {
+                GatewayError::PricingUnavailable(format!(
+                    "block {number} has no readable timestamp; cannot age the oracle price"
+                ))
+            })
+    }
+
+    /// X21 / ADR oracle v2 section 5: refuse unless BOTH v1 price tracks
+    /// (`estimateJobCost` reads the compute price and the SALT price) were
+    /// finalised by a committee round, each at most
+    /// `oracle_staleness_seconds` ago. Per track, never the shared
+    /// `lastUpdateBlock` (an update of one track would make the other look
+    /// fresh), and in seconds, never v1's block-counted `isPriceStale()`.
+    async fn require_fresh_price(&self) -> Result<(), GatewayError> {
+        crate::freshness::validate_staleness_seconds(self.oracle_staleness_seconds)
+            .map_err(GatewayError::PricingUnavailable)?;
+        let compute = self.oracle_track_block("lastComputeUpdateBlock()").await?;
+        let salt = self.oracle_track_block("lastSaltUpdateBlock()").await?;
+        for (track, block) in [("compute", compute), ("SALT", salt)] {
+            if block == 0 {
+                // The constructor value is not a committee-posted price.
+                return Err(GatewayError::PricingUnavailable(format!(
+                    "oracle {track} price was never set by a committee round"
+                )));
+            }
+        }
+        let now = crate::freshness::now_unix_secs()?;
+        let mut blocks = vec![compute];
+        if salt != compute {
+            blocks.push(salt);
+        }
+        for block in blocks {
+            let updated_at = self.block_timestamp(block).await?;
+            crate::freshness::check_price_fresh(updated_at, now, self.oracle_staleness_seconds)?;
+        }
+        Ok(())
     }
 
     /// PIL-47c: look up `name` in the in-memory model-name cache. Returns
@@ -230,13 +317,28 @@ impl HttpChainQueries {
     }
 
     async fn eth_call(&self, to: &str, data: &[u8]) -> Result<Vec<u8>, GatewayError> {
+        let result = self
+            .rpc(
+                "eth_call",
+                json!([
+                    { "to": to, "data": format!("0x{}", hex::encode(data)) },
+                    "latest"
+                ]),
+            )
+            .await?;
+        let hex_str = result
+            .as_str()
+            .ok_or_else(|| GatewayError::ChainUnavailable("rpc missing result".into()))?;
+        hex::decode(hex_str.trim_start_matches("0x"))
+            .map_err(|e| GatewayError::ChainUnavailable(format!("bad hex: {}", e)))
+    }
+
+    /// One JSON-RPC call; returns its non-null `result`.
+    async fn rpc(&self, method: &str, params: Value) -> Result<Value, GatewayError> {
         let body = json!({
             "jsonrpc": "2.0",
-            "method": "eth_call",
-            "params": [
-                { "to": to, "data": format!("0x{}", hex::encode(data)) },
-                "latest"
-            ],
+            "method": method,
+            "params": params,
             "id": 1,
         });
         let resp = self
@@ -256,12 +358,10 @@ impl HttpChainQueries {
                 err
             )));
         }
-        let hex_str = value
-            .get("result")
-            .and_then(|v| v.as_str())
-            .ok_or_else(|| GatewayError::ChainUnavailable("rpc missing result".into()))?;
-        hex::decode(hex_str.trim_start_matches("0x"))
-            .map_err(|e| GatewayError::ChainUnavailable(format!("bad hex: {}", e)))
+        match value.get("result") {
+            Some(result) if !result.is_null() => Ok(result.clone()),
+            _ => Err(GatewayError::ChainUnavailable("rpc missing result".into())),
+        }
     }
 }
 
@@ -354,6 +454,9 @@ impl ChainQueries for HttpChainQueries {
         output_tokens: u32,
         tier: u8,
     ) -> Result<U256, GatewayError> {
+        // X21: no quote and no charge on a stale or unset price. Checked
+        // before the price is read, on every call.
+        self.require_fresh_price().await?;
         // estimateJobCost(bytes32,uint256,uint256,uint8) — 4 + 4*32 = 132 bytes
         let mut data = Vec::with_capacity(132);
         data.extend_from_slice(&selector("estimateJobCost(bytes32,uint256,uint256,uint8)"));
