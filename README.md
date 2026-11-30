@@ -146,7 +146,12 @@ See the full multi-repo bring-up: https://docs.citrate.ai/local-stack
   `citrate-gemma`).
 - marketplace: `CITRATE_GATEWAY_RPC_URL` (default `http://127.0.0.1:8545`),
   `CITRATE_GATEWAY_CHAIN_ID` (default 40204), `CITRATE_GATEWAY_MODEL_REGISTRY`,
-  `CITRATE_GATEWAY_INFERENCE_ROUTER`, `CITRATE_GATEWAY_PRICING_ORACLE`.
+  `CITRATE_GATEWAY_INFERENCE_ROUTER`, `CITRATE_GATEWAY_PRICING_ORACLE`,
+  `CITRATE_GATEWAY_ORACLE_STALENESS_SECONDS` (default 900; the largest age of
+  an oracle price the gateway quotes or charges on, a time bound not a block
+  count; 0 is refused at boot). Every price read checks both oracle price
+  tracks first and returns `pricing unavailable` (503) when either is stale or
+  was never set by a committee round.
 - `RUST_LOG`, `LOG_FORMAT` (`json|pretty|compact`).
 - Systemd example: `packaging/citrate-inference-gateway-local-proxy.service`.
 

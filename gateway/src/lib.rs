@@ -62,6 +62,7 @@ pub mod batch;
 pub mod chat;
 pub mod config;
 pub mod error;
+pub mod freshness;
 pub mod health;
 pub mod keystore;
 pub mod keyvault;
@@ -272,10 +273,16 @@ pub async fn build_router(config: GatewayConfig) -> Router {
     // facilitator first. Do NOT enable on a public, broadly-exposed
     // gateway.
     metrics::install_recorder();
-    let queries: Arc<dyn ChainQueries> = Arc::new(HttpChainQueries::new(
-        &config.rpc_url,
-        config.contracts.clone(),
-    ));
+    // X21: every price read fails closed on a stale or unset oracle price.
+    // A 0 bound is refused (every price read then fails); main refuses it at
+    // boot too.
+    if let Err(e) = freshness::validate_staleness_seconds(config.oracle_staleness_seconds) {
+        tracing::error!("{e}; every price read will be refused");
+    }
+    let queries: Arc<dyn ChainQueries> = Arc::new(
+        HttpChainQueries::new(&config.rpc_url, config.contracts.clone())
+            .with_oracle_staleness_seconds(config.oracle_staleness_seconds),
+    );
     // FUA-GATEWAY-01: OPEN_CHAT alone no longer mounts the unauthenticated
     // routes — it additionally requires the explicit dev-profile opt-in.
     // A deploy that sets OPEN_CHAT=1 without DEV_MODE=1 gets free endpoints

@@ -198,6 +198,7 @@ async fn spawn_gateway(provider: SocketAddr) -> SocketAddr {
         rpc_url: "http://unused-mock".into(),
         listen_addr: "127.0.0.1:0".into(),
         contracts: citrate_gateway::config::ContractAddresses::default(),
+        oracle_staleness_seconds: citrate_gateway::freshness::DEFAULT_ORACLE_STALENESS_SECONDS,
     };
     let app = build_router_with(
         config,

@@ -40,6 +40,7 @@ fn config_with_unreachable_chain() -> GatewayConfig {
         rpc_url: "http://127.0.0.1:1".to_string(),
         listen_addr: "127.0.0.1:0".to_string(),
         contracts: citrate_gateway::config::ContractAddresses::default(),
+        oracle_staleness_seconds: citrate_gateway::freshness::DEFAULT_ORACLE_STALENESS_SECONDS,
     }
 }
 
