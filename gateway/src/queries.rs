@@ -204,7 +204,7 @@ impl HttpChainQueries {
         Self {
             rpc_url: rpc_url.into(),
             contracts,
-            http: reqwest::Client::builder()
+            http: crate::pq_tls::client_builder()
                 .timeout(std::time::Duration::from_secs(5))
                 .build()
                 .unwrap_or_default(),

@@ -174,7 +174,7 @@ impl OperatorWallet {
     ) -> Self {
         Self {
             signer,
-            http: reqwest::Client::new(),
+            http: crate::pq_tls::client(),
             rpc_url: rpc_url.into(),
             chain_id,
             compute_pool,
@@ -613,7 +613,7 @@ mod aws_kms {
             let host = format!("kms.{region}.amazonaws.com");
             let endpoint = format!("https://{host}/");
             let mut signer = Self {
-                http: reqwest::Client::new(),
+                http: crate::pq_tls::client(),
                 endpoint,
                 host,
                 region,

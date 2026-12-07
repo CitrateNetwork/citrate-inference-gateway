@@ -160,7 +160,7 @@ pub async fn dispatch_to_provider(
 ) -> Result<ProviderProtocolResponse, GatewayError> {
     let guarded =
         validate_provider_endpoint(&provider.endpoint, allow_private_provider_endpoints()).await?;
-    let http = reqwest::Client::builder()
+    let http = crate::pq_tls::client_builder()
         .redirect(reqwest::redirect::Policy::none())
         .timeout(timeout)
         .resolve(&guarded.host, guarded.pinned_addr)

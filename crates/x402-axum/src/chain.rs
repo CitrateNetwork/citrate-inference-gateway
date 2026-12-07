@@ -123,7 +123,13 @@ impl HttpChainClient {
     pub fn new(rpc_url: impl Into<String>) -> Self {
         Self {
             rpc_url: rpc_url.into(),
-            client: reqwest::Client::new(),
+            // P-TLS: reqwest's rustls backend (the process-default provider the gateway installs,
+            // X25519MLKEM768 first), never the native-tls default that citrate-wallet-core's
+            // reqwest features would otherwise select.
+            client: match reqwest::Client::builder().use_rustls_tls().build() {
+                Ok(c) => c,
+                Err(e) => panic!("TLS backend failed to initialize: {e}"),
+            },
         }
     }
 
