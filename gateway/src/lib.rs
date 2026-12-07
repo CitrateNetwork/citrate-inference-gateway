@@ -72,6 +72,7 @@ pub mod metrics;
 pub mod migrate;
 pub mod models;
 pub mod openai;
+pub mod pq_tls;
 pub mod pricing;
 pub mod provider;
 pub mod queries;
@@ -334,7 +335,7 @@ pub async fn build_router(config: GatewayConfig) -> Router {
 
     let state = Arc::new(state::AppState {
         config,
-        http: reqwest::Client::new(),
+        http: crate::pq_tls::client(),
         queries,
         batches,
         keys,
@@ -388,7 +389,7 @@ pub async fn build_router_with(
     metrics::install_recorder();
     let state = Arc::new(state::AppState {
         config: config.clone(),
-        http: reqwest::Client::new(),
+        http: crate::pq_tls::client(),
         queries: queries.clone(),
         batches: Arc::new(batch::BatchStore::new()),
         keys: Arc::new(auth::ApiKeyStore::new()),
@@ -469,7 +470,7 @@ pub async fn build_router_with_auth(
     metrics::install_recorder();
     let state = Arc::new(state::AppState {
         config: config.clone(),
-        http: reqwest::Client::new(),
+        http: crate::pq_tls::client(),
         queries: queries.clone(),
         batches: Arc::new(batch::BatchStore::new()),
         keys: keys.clone(),

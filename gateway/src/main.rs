@@ -44,6 +44,8 @@ use tracing_subscriber::{fmt, EnvFilter};
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // P-TLS: the post-quantum TLS provider, before any client exists (pq_tls.rs).
+    citrate_gateway::pq_tls::install_or_exit("citrate-inference-gateway");
     // Structured logging — JSON in production via LOG_FORMAT=json,
     // pretty otherwise.
     let format = env::var("LOG_FORMAT").unwrap_or_else(|_| "pretty".to_string());

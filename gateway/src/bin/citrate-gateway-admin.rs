@@ -176,6 +176,8 @@ fn resolve_password(
 }
 
 fn main() -> ExitCode {
+    // P-TLS: the post-quantum TLS provider, before any client exists (pq_tls.rs).
+    citrate_gateway::pq_tls::install_or_exit("citrate-gateway-admin");
     let cli = Cli::parse();
     // Operator-signer commands never touch the API-key DB — dispatch them
     // before opening the keystore (which would create a RocksDB dir).

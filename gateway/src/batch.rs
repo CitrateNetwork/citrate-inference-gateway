@@ -1130,7 +1130,7 @@ mod x402_live_refund_tests {
     fn state_with(queries: Arc<NoProviderQueries>, store: Arc<PersistentKeyStore>) -> SharedState {
         Arc::new(crate::state::AppState {
             config: crate::config::GatewayConfig::default(),
-            http: reqwest::Client::new(),
+            http: crate::pq_tls::client(),
             queries,
             batches: Arc::new(BatchStore::with_persistence(store)),
             keys: Arc::new(crate::auth::ApiKeyStore::new()),

@@ -184,7 +184,7 @@ impl LocalProxyState {
             !upstreams.is_empty(),
             "LocalProxyState requires at least one upstream"
         );
-        let http = reqwest::Client::builder()
+        let http = crate::pq_tls::client_builder()
             // Long enough to cover an uncached system prompt on the CPU
             // box (~70s cold) plus generation; mirrors the chatbot
             // route's 300s maxDuration from TLS_Handoff.md §2.
