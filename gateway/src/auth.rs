@@ -37,9 +37,33 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 use tokio::sync::RwLock;
 use tower::{Layer, Service};
-use uuid::Uuid;
 
 use x402_axum::{buffer_request_body, request_for_pricing, PricingStrategy, X402Paid};
+
+/// AUTH-HARDEN (owner decision 2026-12-08 round 3 item 6): every bearer secret the gateway
+/// mints (`cgk_` API keys, `brt_` batch read tokens) is the prefix plus 256 bits from the OS
+/// CSPRNG as 64 lowercase hex chars. It was a UUIDv4 (122 random bits).
+pub const BEARER_SECRET_BYTES: usize = 32;
+
+/// `prefix` + 64 hex chars of OS randomness. Panics only if the OS CSPRNG fails (no fallback).
+pub fn mint_bearer(prefix: &str) -> String {
+    use rand::RngCore as _;
+    let mut b = [0u8; BEARER_SECRET_BYTES];
+    rand::rngs::OsRng.fill_bytes(&mut b);
+    let out = format!("{prefix}{}", hex::encode(b));
+    b.fill(0);
+    out
+}
+
+/// Constant-time string equality (length is not secret here: both sides are fixed-length
+/// digests). Used wherever a presented credential's digest is compared with a stored one.
+pub fn ct_eq_str(a: &str, b: &str) -> bool {
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    if a.len() != b.len() {
+        return false;
+    }
+    a.iter().zip(b).fold(0u8, |d, (x, y)| d | (x ^ y)) == 0
+}
 
 /// RM-G2.3 / WP-G2.5 (audit F-3): hash the bearer key before
 /// storing or looking up. Pre-fix we keyed `ApiKeyStore` by the
@@ -376,7 +400,7 @@ impl ApiKeyStore {
     ) -> String {
         match &self.backend {
             Backend::Memory(m) => {
-                let key_id = format!("cgk_{}", Uuid::new_v4().simple());
+                let key_id = mint_bearer("cgk_");
                 let record = ApiKeyRecord {
                     label,
                     balance_grains: balance,
@@ -777,6 +801,42 @@ async fn attach_deposit_hint(resp: Response<Body>, deposit: H160) -> Response<Bo
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // ── AUTH-HARDEN: 256-bit bearer secrets, constant-time compare ─────
+
+    fn is_256_bit_hex_after(prefix: &str, s: &str) -> bool {
+        s.strip_prefix(prefix).is_some_and(|h| {
+            h.len() == 64
+                && h.bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        })
+    }
+
+    #[test]
+    fn minted_bearers_carry_256_random_bits() {
+        let a = mint_bearer("cgk_");
+        let b = mint_bearer("cgk_");
+        assert!(is_256_bit_hex_after("cgk_", &a), "{a}");
+        assert!(is_256_bit_hex_after("cgk_", &b), "{b}");
+        assert_ne!(a, b);
+        assert!(is_256_bit_hex_after("brt_", &mint_bearer("brt_")));
+    }
+
+    #[tokio::test]
+    async fn in_memory_api_keys_are_256_bit() {
+        let store = ApiKeyStore::new();
+        let id = create_key(&store, "k", U256::from(1u64), H160::zero()).await;
+        assert!(is_256_bit_hex_after("cgk_", &id), "{id}");
+    }
+
+    #[test]
+    fn ct_eq_str_matches_only_equal_strings() {
+        assert!(ct_eq_str("abc", "abc"));
+        assert!(!ct_eq_str("abc", "abd"));
+        assert!(!ct_eq_str("abc", "abcd"));
+        assert!(!ct_eq_str("", "a"));
+        assert!(ct_eq_str("", ""));
+    }
 
     // ── CM-06 WP-06.5 — KeyBacking ─────────────────────────────
 

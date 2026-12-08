@@ -75,7 +75,6 @@ use parking_lot::Mutex;
 use rocksdb::{IteratorMode, Options, WriteBatch, WriteOptions, DB};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use uuid::Uuid;
 use zeroize::Zeroizing;
 
 /// SHA-256(`key_id`) as lowercase hex. Used for indexing — the plaintext
@@ -546,7 +545,7 @@ impl PersistentKeyStore {
 
     // ── Durable balances (INFER-S4 / WP-F) ──────────────────────────
 
-    /// Mint a fresh `cgk_<uuid>` balance key. Returns the plaintext token —
+    /// Mint a fresh `cgk_<64 hex>` balance key (256 random bits, AUTH-HARDEN). Returns the plaintext token —
     /// print once and discard (not recoverable). The plaintext bearer is never
     /// persisted; the record is keyed by `sha256(bearer)`.
     pub fn create_balance_key(
@@ -556,7 +555,7 @@ impl PersistentKeyStore {
         deposit_address: H160,
         backing: u8,
     ) -> Result<String, StoreError> {
-        let id = format!("cgk_{}", Uuid::new_v4().simple());
+        let id = crate::auth::mint_bearer("cgk_");
         let h = hash_key_id(&id);
         let mut balance_be = [0u8; 32];
         balance.to_big_endian(&mut balance_be);
@@ -944,7 +943,7 @@ impl PersistentKeyStore {
             .clone()
     }
 
-    /// Mint a fresh `cgk_<uuid>` token. Returns the plaintext token —
+    /// Mint a fresh `cgk_<64 hex>` token (256 random bits, AUTH-HARDEN). Returns the plaintext token —
     /// callers must print it once and discard it (it isn't recoverable).
     pub fn create_key(
         &self,
@@ -952,7 +951,7 @@ impl PersistentKeyStore {
         quota_rps: u32,
         daily_quota: u64,
     ) -> Result<String, StoreError> {
-        let id = format!("cgk_{}", Uuid::new_v4().simple());
+        let id = crate::auth::mint_bearer("cgk_");
         let h = hash_key_id(&id);
         let rec = KeyRecord {
             label: label.into(),
@@ -1317,6 +1316,13 @@ mod tests {
 
         let id = store.create_key("chatbot", 5, 10_000).unwrap();
         assert!(id.starts_with("cgk_"));
+        // AUTH-HARDEN: 256 random bits (64 hex chars), not a 122-bit UUID.
+        assert_eq!(id.len(), 4 + 64, "{id}");
+        assert!(id[4..].bytes().all(|b| b.is_ascii_hexdigit()), "{id}");
+        let bal = store
+            .create_balance_key("b", U256::from(1u64), H160::zero(), 0)
+            .unwrap();
+        assert_eq!(bal.len(), 4 + 64, "{bal}");
 
         let r = store.get_record(&id).unwrap().unwrap();
         assert_eq!(r.label, "chatbot");
