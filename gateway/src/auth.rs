@@ -778,6 +778,40 @@ async fn attach_deposit_hint(resp: Response<Body>, deposit: H160) -> Response<Bo
 mod tests {
     use super::*;
 
+    // ── AUTH-HARDEN: 256-bit bearer secrets, constant-time compare ─────
+
+    fn is_256_bit_hex_after(prefix: &str, s: &str) -> bool {
+        s.strip_prefix(prefix).is_some_and(|h| {
+            h.len() == 64 && h.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        })
+    }
+
+    #[test]
+    fn minted_bearers_carry_256_random_bits() {
+        let a = mint_bearer("cgk_");
+        let b = mint_bearer("cgk_");
+        assert!(is_256_bit_hex_after("cgk_", &a), "{a}");
+        assert!(is_256_bit_hex_after("cgk_", &b), "{b}");
+        assert_ne!(a, b);
+        assert!(is_256_bit_hex_after("brt_", &mint_bearer("brt_")));
+    }
+
+    #[tokio::test]
+    async fn in_memory_api_keys_are_256_bit() {
+        let store = ApiKeyStore::new();
+        let id = create_key(&store, "k", U256::from(1u64), H160::zero()).await;
+        assert!(is_256_bit_hex_after("cgk_", &id), "{id}");
+    }
+
+    #[test]
+    fn ct_eq_str_matches_only_equal_strings() {
+        assert!(ct_eq_str("abc", "abc"));
+        assert!(!ct_eq_str("abc", "abd"));
+        assert!(!ct_eq_str("abc", "abcd"));
+        assert!(!ct_eq_str("", "a"));
+        assert!(ct_eq_str("", ""));
+    }
+
     // ── CM-06 WP-06.5 — KeyBacking ─────────────────────────────
 
     #[tokio::test]

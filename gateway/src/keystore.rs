@@ -1317,6 +1317,13 @@ mod tests {
 
         let id = store.create_key("chatbot", 5, 10_000).unwrap();
         assert!(id.starts_with("cgk_"));
+        // AUTH-HARDEN: 256 random bits (64 hex chars), not a 122-bit UUID.
+        assert_eq!(id.len(), 4 + 64, "{id}");
+        assert!(id[4..].bytes().all(|b| b.is_ascii_hexdigit()), "{id}");
+        let bal = store
+            .create_balance_key("b", U256::from(1u64), H160::zero(), 0)
+            .unwrap();
+        assert_eq!(bal.len(), 4 + 64, "{bal}");
 
         let r = store.get_record(&id).unwrap().unwrap();
         assert_eq!(r.label, "chatbot");
