@@ -566,7 +566,7 @@ pub async fn submit_batch_handler(
     // returned exactly once in the submit response; only its SHA-256
     // is stored.
     let (read_token, read_token_hash) = if payer_api_key_id.is_none() {
-        let token = format!("brt_{}", Uuid::new_v4());
+        let token = crate::auth::mint_bearer("brt_");
         let hash = crate::auth::hash_key_id(&token);
         (Some(token), Some(hash))
     } else {
@@ -661,9 +661,12 @@ fn batch_read_authorized(record: &BatchRecord, headers: &axum::http::HeaderMap) 
     if let Some(owner_key) = &record.payer_api_key_id {
         // Hash both sides — avoids a variable-time compare on the raw
         // bearer secret and never materializes it beyond this scope.
-        crate::auth::hash_key_id(&presented) == crate::auth::hash_key_id(owner_key)
+        crate::auth::ct_eq_str(
+            &crate::auth::hash_key_id(&presented),
+            &crate::auth::hash_key_id(owner_key),
+        )
     } else if let Some(token_hash) = &record.read_token_hash {
-        &crate::auth::hash_key_id(&presented) == token_hash
+        crate::auth::ct_eq_str(&crate::auth::hash_key_id(&presented), token_hash)
     } else {
         false
     }
