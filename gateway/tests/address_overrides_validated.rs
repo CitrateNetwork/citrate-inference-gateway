@@ -46,7 +46,10 @@ fn a_malformed_value_refuses_the_boot_and_names_the_variable() {
     ];
     for value in bad {
         let err = contracts_from_overrides(Some(value), None, None).expect_err(value);
-        assert!(matches!(err, AddressOverrideError::Malformed { .. }), "{err}");
+        assert!(
+            matches!(err, AddressOverrideError::Malformed { .. }),
+            "{err}"
+        );
         assert!(err.to_string().contains(ENV_MODEL_REGISTRY), "{err}");
         let err = contracts_from_overrides(None, Some(value), None).expect_err(value);
         assert!(err.to_string().contains(ENV_PRICING_ORACLE), "{err}");
@@ -75,17 +78,32 @@ fn an_override_that_differs_from_the_book_is_used_and_reported() {
         contracts_from_overrides(Some(OTHER_A), Some(OTHER_B), None).expect("well formed");
     assert_eq!(c.model_registry, OTHER_A);
     // Normalized to lowercase, like the book's entries.
-    assert_eq!(c.pricing_oracle.as_deref(), Some(OTHER_B.to_lowercase().as_str()));
+    assert_eq!(
+        c.pricing_oracle.as_deref(),
+        Some(OTHER_B.to_lowercase().as_str())
+    );
     assert_eq!(c.inference_router, book.inference_router);
 
     assert_eq!(notices.len(), 2);
-    let mr = notices.iter().find(|n| n.var == ENV_MODEL_REGISTRY).expect("registry notice");
+    let mr = notices
+        .iter()
+        .find(|n| n.var == ENV_MODEL_REGISTRY)
+        .expect("registry notice");
     assert_eq!(mr.value, OTHER_A);
     assert_eq!(mr.book.as_deref(), Some(book.model_registry.as_str()));
-    let po = notices.iter().find(|n| n.var == ENV_PRICING_ORACLE).expect("oracle notice");
-    assert_eq!(po.book, book.pricing_oracle, "the book's entry, absent when it has none");
+    let po = notices
+        .iter()
+        .find(|n| n.var == ENV_PRICING_ORACLE)
+        .expect("oracle notice");
+    assert_eq!(
+        po.book, book.pricing_oracle,
+        "the book's entry, absent when it has none"
+    );
     let text = mr.to_string();
-    assert!(text.contains(ENV_MODEL_REGISTRY) && text.contains(OTHER_A), "{text}");
+    assert!(
+        text.contains(ENV_MODEL_REGISTRY) && text.contains(OTHER_A),
+        "{text}"
+    );
     assert!(text.contains(&book.model_registry), "{text}");
 }
 

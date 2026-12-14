@@ -35,7 +35,6 @@
 use std::env;
 use std::sync::Arc;
 
-use citrate_gateway::config::ContractAddresses;
 use citrate_gateway::keystore::PersistentKeyStore;
 use citrate_gateway::local_proxy::{build_local_proxy_router, LocalProxyState};
 use citrate_gateway::member_keys::MemberKeyConfig;
@@ -248,6 +247,24 @@ fn env_number_or_zero(name: &str, default: u64) -> Result<u64, Box<dyn std::erro
 }
 
 async fn run_marketplace() -> Result<(), Box<dyn std::error::Error>> {
+    // Contract addresses: the vendored address book, each entry replaced by its override when
+    // one is set. A set override that is not a well-formed, non-zero address refuses the boot.
+    let (contracts, address_overrides) = citrate_gateway::config::contracts_from_overrides(
+        env::var(citrate_gateway::config::ENV_MODEL_REGISTRY)
+            .ok()
+            .as_deref(),
+        env::var(citrate_gateway::config::ENV_PRICING_ORACLE)
+            .ok()
+            .as_deref(),
+        env::var(citrate_gateway::config::ENV_INFERENCE_ROUTER)
+            .ok()
+            .as_deref(),
+    )
+    .map_err(|e| {
+        tracing::error!(error = %e, "REFUSING TO START: a contract-address override is not usable");
+        e
+    })?;
+
     let config = GatewayConfig {
         chain_id: env::var("CITRATE_GATEWAY_CHAIN_ID")
             .ok()
@@ -264,18 +281,7 @@ async fn run_marketplace() -> Result<(), Box<dyn std::error::Error>> {
         // explicitly; that path logs a warning below.
         listen_addr: env::var("CITRATE_GATEWAY_LISTEN_ADDR")
             .unwrap_or_else(|_| "127.0.0.1:9800".to_string()),
-        contracts: ContractAddresses {
-            model_registry: env::var("CITRATE_GATEWAY_MODEL_REGISTRY")
-                .unwrap_or_else(|_| ContractAddresses::default().model_registry),
-            // Unset or empty: the address book's oracle, which is absent on a
-            // network that has none (price reads then refuse by name).
-            pricing_oracle: env::var("CITRATE_GATEWAY_PRICING_ORACLE")
-                .ok()
-                .filter(|v| !v.trim().is_empty())
-                .or_else(|| ContractAddresses::default().pricing_oracle),
-            inference_router: env::var("CITRATE_GATEWAY_INFERENCE_ROUTER")
-                .unwrap_or_else(|_| ContractAddresses::default().inference_router),
-        },
+        contracts,
         // X21: oracle staleness bound in seconds (default 900). env_number
         // refuses 0 and non-integers at boot.
         oracle_staleness_seconds: env_number(
@@ -292,6 +298,16 @@ async fn run_marketplace() -> Result<(), Box<dyn std::error::Error>> {
         mode = "marketplace",
         "citrate-inference-gateway starting"
     );
+
+    for o in &address_overrides {
+        tracing::warn!(
+            variable = o.var,
+            address = %o.value,
+            book = o.book.as_deref().unwrap_or("none"),
+            "a contract address is overridden by the environment and differs from the address book; \
+             unset the variable to use the book"
+        );
+    }
 
     if config.contracts.pricing_oracle.is_none() {
         tracing::warn!(

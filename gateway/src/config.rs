@@ -112,6 +112,142 @@ pub struct ContractAddresses {
     pub inference_router: String,
 }
 
+/// Environment variable that overrides the book's `ModelRegistry` address.
+pub const ENV_MODEL_REGISTRY: &str = "CITRATE_GATEWAY_MODEL_REGISTRY";
+/// Environment variable that overrides the book's `InferenceRouter` address.
+pub const ENV_INFERENCE_ROUTER: &str = "CITRATE_GATEWAY_INFERENCE_ROUTER";
+/// Environment variable that overrides the book's `ComputePricingOracle` address.
+pub const ENV_PRICING_ORACLE: &str = "CITRATE_GATEWAY_PRICING_ORACLE";
+
+/// Why a contract-address override refuses the boot.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum AddressOverrideError {
+    /// Not `0x` followed by exactly 40 hex characters.
+    #[error("{var}={value:?} is not a contract address: expected 0x followed by 40 hex characters. Unset it to use the address book")]
+    Malformed {
+        /// The environment variable that carries the value.
+        var: &'static str,
+        /// The value as set.
+        value: String,
+    },
+    /// The zero address is never a contract.
+    #[error(
+        "{var} is the zero address, which is never a contract. Unset it to use the address book"
+    )]
+    Zero {
+        /// The environment variable that carries the value.
+        var: &'static str,
+    },
+}
+
+/// An override that is in effect and differs from the vendored address book. The gateway uses
+/// the override (an operator on another network needs it) and reports it at boot.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AddressOverride {
+    /// The environment variable that carries the override.
+    pub var: &'static str,
+    /// The override in effect, lowercase.
+    pub value: String,
+    /// The vendored book's entry for the same contract, `None` when the book has none.
+    pub book: Option<String>,
+}
+
+impl std::fmt::Display for AddressOverride {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match &self.book {
+            Some(book) => write!(
+                f,
+                "{}={} overrides the address book's entry {}",
+                self.var, self.value, book
+            ),
+            None => write!(
+                f,
+                "{}={} is set and the address book has no entry for this contract",
+                self.var, self.value
+            ),
+        }
+    }
+}
+
+/// One override: `None` when unset or empty (the book decides), else the checked address in
+/// lowercase.
+fn checked_override(
+    var: &'static str,
+    raw: Option<&str>,
+) -> Result<Option<String>, AddressOverrideError> {
+    let Some(value) = raw.map(str::trim).filter(|v| !v.is_empty()) else {
+        return Ok(None);
+    };
+    let well_formed = value.len() == 42
+        && value.starts_with("0x")
+        && value[2..].bytes().all(|b| b.is_ascii_hexdigit());
+    if !well_formed {
+        return Err(AddressOverrideError::Malformed {
+            var,
+            value: value.to_string(),
+        });
+    }
+    if value[2..].bytes().all(|b| b == b'0') {
+        return Err(AddressOverrideError::Zero { var });
+    }
+    Ok(Some(value.to_ascii_lowercase()))
+}
+
+/// The contract addresses the gateway runs with: the vendored book's entries, each replaced by
+/// its override when one is set. An unset or empty override means the book. A set override
+/// must be a well-formed, non-zero 20-byte address, else the boot is refused by name. Every
+/// override that differs from the book is returned so the caller can report it.
+pub fn contracts_from_overrides(
+    model_registry: Option<&str>,
+    pricing_oracle: Option<&str>,
+    inference_router: Option<&str>,
+) -> Result<(ContractAddresses, Vec<AddressOverride>), AddressOverrideError> {
+    let book = ContractAddresses::default();
+    let mut notices = Vec::new();
+    let mut pick = |var: &'static str,
+                    raw: Option<&str>,
+                    book_entry: Option<String>|
+     -> Result<Option<String>, AddressOverrideError> {
+        match checked_override(var, raw)? {
+            None => Ok(book_entry),
+            Some(value) => {
+                let same = book_entry
+                    .as_deref()
+                    .is_some_and(|b| b.eq_ignore_ascii_case(&value));
+                if !same {
+                    notices.push(AddressOverride {
+                        var,
+                        value: value.clone(),
+                        book: book_entry,
+                    });
+                }
+                Ok(Some(value))
+            }
+        }
+    };
+    let model_registry = pick(
+        ENV_MODEL_REGISTRY,
+        model_registry,
+        Some(book.model_registry.clone()),
+    )?
+    .unwrap_or(book.model_registry);
+    let pricing_oracle = pick(ENV_PRICING_ORACLE, pricing_oracle, book.pricing_oracle)?;
+    let inference_router = pick(
+        ENV_INFERENCE_ROUTER,
+        inference_router,
+        Some(book.inference_router.clone()),
+    )?
+    .unwrap_or(book.inference_router);
+    Ok((
+        ContractAddresses {
+            model_registry,
+            pricing_oracle,
+            inference_router,
+        },
+        notices,
+    ))
+}
+
 impl Default for ContractAddresses {
     fn default() -> Self {
         // Sourced from the federation-canonical contract-address table
