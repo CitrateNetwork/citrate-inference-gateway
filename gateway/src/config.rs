@@ -119,22 +119,40 @@ pub const ENV_INFERENCE_ROUTER: &str = "CITRATE_GATEWAY_INFERENCE_ROUTER";
 /// Environment variable that overrides the book's `ComputePricingOracle` address.
 pub const ENV_PRICING_ORACLE: &str = "CITRATE_GATEWAY_PRICING_ORACLE";
 
+/// Environment variable that names the deployment environment, as in the identity service:
+/// `production`, `development` or `test`.
+pub const ENV_ENVIRONMENT: &str = "CITRATE_ENV";
+
 /// Why a contract-address override refuses the boot.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum AddressOverrideError {
     /// Not `0x` followed by exactly 40 hex characters.
-    #[error("{var}={value:?} is not a contract address: expected 0x followed by 40 hex characters. Unset it to use the address book")]
+    #[error("{var} ({len} characters) is not a contract address: expected 0x followed by 40 hex characters. Unset it to use the address book")]
     Malformed {
         /// The environment variable that carries the value.
         var: &'static str,
-        /// The value as set.
-        value: String,
+        /// The length of the value as set. The value itself is not repeated.
+        len: usize,
     },
     /// The zero address is never a contract.
     #[error(
         "{var} is the zero address, which is never a contract. Unset it to use the address book"
     )]
     Zero {
+        /// The environment variable that carries the value.
+        var: &'static str,
+    },
+    /// A well-formed address that is not the address book's entry for this network.
+    #[error("{var} is not the address book's entry for this network")]
+    NotTheBook {
+        /// The environment variable that carries the value.
+        var: &'static str,
+        /// The address book's entry, `None` when the book has none for this contract.
+        book: Option<String>,
+    },
+    /// The value is not valid text.
+    #[error("{var} is not valid text")]
+    NotText {
         /// The environment variable that carries the value.
         var: &'static str,
     },
@@ -169,6 +187,21 @@ impl std::fmt::Display for AddressOverride {
     }
 }
 
+/// Whether the named environment allows an override that is not the address book's entry.
+/// Behaviour before the fail-closed rule: every environment allows it.
+pub fn overrides_allowed(_citrate_env: Option<&str>) -> bool {
+    true
+}
+
+/// The text of an override read from the process environment. Behaviour before the fail-closed
+/// rule: a value that is not valid text counts as unset.
+pub fn override_text(
+    _var: &'static str,
+    raw: Option<std::ffi::OsString>,
+) -> Result<Option<String>, AddressOverrideError> {
+    Ok(raw.and_then(|v| v.into_string().ok()))
+}
+
 /// One override: `None` when unset or empty (the book decides), else the checked address in
 /// lowercase.
 fn checked_override(
@@ -184,7 +217,7 @@ fn checked_override(
     if !well_formed {
         return Err(AddressOverrideError::Malformed {
             var,
-            value: value.to_string(),
+            len: value.len(),
         });
     }
     if value[2..].bytes().all(|b| b == b'0') {
@@ -201,6 +234,7 @@ pub fn contracts_from_overrides(
     model_registry: Option<&str>,
     pricing_oracle: Option<&str>,
     inference_router: Option<&str>,
+    _citrate_env: Option<&str>,
 ) -> Result<(ContractAddresses, Vec<AddressOverride>), AddressOverrideError> {
     let book = ContractAddresses::default();
     let mut notices = Vec::new();

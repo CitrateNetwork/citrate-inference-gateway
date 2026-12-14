@@ -259,6 +259,9 @@ async fn run_marketplace() -> Result<(), Box<dyn std::error::Error>> {
         env::var(citrate_gateway::config::ENV_INFERENCE_ROUTER)
             .ok()
             .as_deref(),
+        env::var(citrate_gateway::config::ENV_ENVIRONMENT)
+            .ok()
+            .as_deref(),
     )
     .map_err(|e| {
         tracing::error!(error = %e, "REFUSING TO START: a contract-address override is not usable");
