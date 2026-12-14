@@ -246,27 +246,42 @@ fn env_number_or_zero(name: &str, default: u64) -> Result<u64, Box<dyn std::erro
     }
 }
 
-async fn run_marketplace() -> Result<(), Box<dyn std::error::Error>> {
-    // Contract addresses: the vendored address book, each entry replaced by its override when
-    // one is set. A set override that is not a well-formed, non-zero address refuses the boot.
-    let (contracts, address_overrides) = citrate_gateway::config::contracts_from_overrides(
-        env::var(citrate_gateway::config::ENV_MODEL_REGISTRY)
-            .ok()
-            .as_deref(),
-        env::var(citrate_gateway::config::ENV_PRICING_ORACLE)
-            .ok()
-            .as_deref(),
-        env::var(citrate_gateway::config::ENV_INFERENCE_ROUTER)
-            .ok()
-            .as_deref(),
-        env::var(citrate_gateway::config::ENV_ENVIRONMENT)
-            .ok()
-            .as_deref(),
+/// The three contract-address overrides from the process environment, checked against the
+/// vendored address book for the environment `citrate_env` names.
+fn read_contract_addresses(
+    citrate_env: Option<&str>,
+) -> Result<
+    (
+        citrate_gateway::config::ContractAddresses,
+        Vec<citrate_gateway::config::AddressOverride>,
+    ),
+    citrate_gateway::config::AddressOverrideError,
+> {
+    use citrate_gateway::config::{
+        contracts_from_overrides, override_text, ENV_INFERENCE_ROUTER, ENV_MODEL_REGISTRY,
+        ENV_PRICING_ORACLE,
+    };
+    let model_registry = override_text(ENV_MODEL_REGISTRY, env::var_os(ENV_MODEL_REGISTRY))?;
+    let pricing_oracle = override_text(ENV_PRICING_ORACLE, env::var_os(ENV_PRICING_ORACLE))?;
+    let inference_router = override_text(ENV_INFERENCE_ROUTER, env::var_os(ENV_INFERENCE_ROUTER))?;
+    contracts_from_overrides(
+        model_registry.as_deref(),
+        pricing_oracle.as_deref(),
+        inference_router.as_deref(),
+        citrate_env,
     )
-    .map_err(|e| {
-        tracing::error!(error = %e, "REFUSING TO START: a contract-address override is not usable");
-        e
-    })?;
+}
+
+async fn run_marketplace() -> Result<(), Box<dyn std::error::Error>> {
+    // Contract addresses: the vendored address book. An override must be a well-formed,
+    // non-zero address, and one that is not the book's entry refuses the boot unless
+    // CITRATE_ENV names development or test.
+    let citrate_env = env::var(citrate_gateway::config::ENV_ENVIRONMENT).ok();
+    let (contracts, address_overrides) = read_contract_addresses(citrate_env.as_deref())
+        .map_err(|e| {
+            tracing::error!(error = %e, "REFUSING TO START: a contract-address override is not usable");
+            e
+        })?;
 
     let config = GatewayConfig {
         chain_id: env::var("CITRATE_GATEWAY_CHAIN_ID")
@@ -302,13 +317,20 @@ async fn run_marketplace() -> Result<(), Box<dyn std::error::Error>> {
         "citrate-inference-gateway starting"
     );
 
+    if citrate_gateway::config::overrides_allowed(citrate_env.as_deref()) {
+        tracing::warn!(
+            citrate_env = citrate_env.as_deref().unwrap_or(""),
+            overrides_in_effect = address_overrides.len(),
+            "contract-address overrides are ALLOWED because CITRATE_ENV names a development or \
+             test environment; a production host must not set it to either"
+        );
+    }
     for o in &address_overrides {
         tracing::warn!(
             variable = o.var,
             address = %o.value,
             book = o.book.as_deref().unwrap_or("none"),
-            "a contract address is overridden by the environment and differs from the address book; \
-             unset the variable to use the book"
+            "contract-address override in effect: this is not the address book's entry"
         );
     }
 

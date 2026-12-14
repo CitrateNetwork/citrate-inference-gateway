@@ -143,7 +143,7 @@ pub enum AddressOverrideError {
         var: &'static str,
     },
     /// A well-formed address that is not the address book's entry for this network.
-    #[error("{var} is not the address book's entry for this network")]
+    #[error("{var} is set to an address that is not the address book's entry for this network ({}). Unset it to use the address book. An override is allowed only when CITRATE_ENV is development or test", book.as_deref().map_or_else(|| "the book has no entry for this contract".to_string(), |b| format!("the book's entry is {b}")))]
     NotTheBook {
         /// The environment variable that carries the value.
         var: &'static str,
@@ -151,15 +151,15 @@ pub enum AddressOverrideError {
         book: Option<String>,
     },
     /// The value is not valid text.
-    #[error("{var} is not valid text")]
+    #[error("{var} is not valid text. Unset it to use the address book")]
     NotText {
         /// The environment variable that carries the value.
         var: &'static str,
     },
 }
 
-/// An override that is in effect and differs from the vendored address book. The gateway uses
-/// the override (an operator on another network needs it) and reports it at boot.
+/// An override that is in effect and is not the vendored address book's entry. Possible only
+/// in an environment that allows overrides ([`overrides_allowed`]); reported at boot.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AddressOverride {
     /// The environment variable that carries the override.
@@ -188,18 +188,33 @@ impl std::fmt::Display for AddressOverride {
 }
 
 /// Whether the named environment allows an override that is not the address book's entry.
-/// Behaviour before the fail-closed rule: every environment allows it.
-pub fn overrides_allowed(_citrate_env: Option<&str>) -> bool {
-    true
+///
+/// Only an environment named `development` or `test` in `CITRATE_ENV` does (case and
+/// surrounding space ignored). Unset, empty, `production` and every other value do not: the
+/// allowance is an explicit statement of intent and is never inferred from a missing or
+/// unknown value. Same variable and vocabulary as the identity service's production rule.
+pub fn overrides_allowed(citrate_env: Option<&str>) -> bool {
+    matches!(
+        citrate_env
+            .map(|v| v.trim().to_ascii_lowercase())
+            .as_deref(),
+        Some("development") | Some("test")
+    )
 }
 
-/// The text of an override read from the process environment. Behaviour before the fail-closed
-/// rule: a value that is not valid text counts as unset.
+/// The text of an override read from the process environment: `None` when unset. A value that
+/// is not valid text refuses the boot; it is never treated as unset.
 pub fn override_text(
-    _var: &'static str,
+    var: &'static str,
     raw: Option<std::ffi::OsString>,
 ) -> Result<Option<String>, AddressOverrideError> {
-    Ok(raw.and_then(|v| v.into_string().ok()))
+    match raw {
+        None => Ok(None),
+        Some(v) => v
+            .into_string()
+            .map(Some)
+            .map_err(|_| AddressOverrideError::NotText { var }),
+    }
 }
 
 /// One override: `None` when unset or empty (the book decides), else the checked address in
@@ -226,38 +241,48 @@ fn checked_override(
     Ok(Some(value.to_ascii_lowercase()))
 }
 
-/// The contract addresses the gateway runs with: the vendored book's entries, each replaced by
-/// its override when one is set. An unset or empty override means the book. A set override
-/// must be a well-formed, non-zero 20-byte address, else the boot is refused by name. Every
-/// override that differs from the book is returned so the caller can report it.
+/// The contract addresses the gateway runs with.
+///
+/// * Unset or empty override: the vendored book's entry (absent when the book has none).
+/// * A set override must be a well-formed, non-zero 20-byte address, else the boot is refused.
+/// * A set override equal to the book's entry (any case) is the book's entry.
+/// * A set override that is not the book's entry, including one for a contract the book does
+///   not carry on this network, is refused by name unless `citrate_env` allows overrides
+///   ([`overrides_allowed`]). When allowed it is used and returned, so the caller reports it.
 pub fn contracts_from_overrides(
     model_registry: Option<&str>,
     pricing_oracle: Option<&str>,
     inference_router: Option<&str>,
-    _citrate_env: Option<&str>,
+    citrate_env: Option<&str>,
 ) -> Result<(ContractAddresses, Vec<AddressOverride>), AddressOverrideError> {
     let book = ContractAddresses::default();
-    let mut notices = Vec::new();
+    let allowed = overrides_allowed(citrate_env);
+    let mut in_effect = Vec::new();
     let mut pick = |var: &'static str,
                     raw: Option<&str>,
                     book_entry: Option<String>|
      -> Result<Option<String>, AddressOverrideError> {
-        match checked_override(var, raw)? {
-            None => Ok(book_entry),
-            Some(value) => {
-                let same = book_entry
-                    .as_deref()
-                    .is_some_and(|b| b.eq_ignore_ascii_case(&value));
-                if !same {
-                    notices.push(AddressOverride {
-                        var,
-                        value: value.clone(),
-                        book: book_entry,
-                    });
-                }
-                Ok(Some(value))
-            }
+        let Some(value) = checked_override(var, raw)? else {
+            return Ok(book_entry);
+        };
+        if book_entry
+            .as_deref()
+            .is_some_and(|b| b.eq_ignore_ascii_case(&value))
+        {
+            return Ok(book_entry);
         }
+        if !allowed {
+            return Err(AddressOverrideError::NotTheBook {
+                var,
+                book: book_entry,
+            });
+        }
+        in_effect.push(AddressOverride {
+            var,
+            value: value.clone(),
+            book: book_entry,
+        });
+        Ok(Some(value))
     };
     let model_registry = pick(
         ENV_MODEL_REGISTRY,
@@ -278,7 +303,7 @@ pub fn contracts_from_overrides(
             pricing_oracle,
             inference_router,
         },
-        notices,
+        in_effect,
     ))
 }
 

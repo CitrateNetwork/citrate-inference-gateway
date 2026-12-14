@@ -57,12 +57,14 @@ fn unset_and_empty_values_mean_the_book_in_every_environment() {
     let book = ContractAddresses::default();
     for env in NOT_ALLOWING.into_iter().chain(ALLOWING.map(Some)) {
         for (mr, po, ir) in [(None, None, None), (Some(""), Some("  "), Some(""))] {
-            let (c, in_effect) =
-                contracts_from_overrides(mr, po, ir, env).expect("the book loads");
+            let (c, in_effect) = contracts_from_overrides(mr, po, ir, env).expect("the book loads");
             assert_eq!(c.model_registry, book.model_registry);
             assert_eq!(c.inference_router, book.inference_router);
             assert_eq!(c.pricing_oracle, book.pricing_oracle);
-            assert!(in_effect.is_empty(), "nothing overridden, nothing to report");
+            assert!(
+                in_effect.is_empty(),
+                "nothing overridden, nothing to report"
+            );
         }
     }
 }
@@ -120,8 +122,18 @@ fn an_override_that_is_not_the_books_entry_refuses_the_boot_by_name() {
     let book = ContractAddresses::default();
     for env in NOT_ALLOWING {
         for (mr, ir, var, entry) in [
-            (Some(OTHER_A), None, ENV_MODEL_REGISTRY, &book.model_registry),
-            (None, Some(OTHER_A), ENV_INFERENCE_ROUTER, &book.inference_router),
+            (
+                Some(OTHER_A),
+                None,
+                ENV_MODEL_REGISTRY,
+                &book.model_registry,
+            ),
+            (
+                None,
+                Some(OTHER_A),
+                ENV_INFERENCE_ROUTER,
+                &book.inference_router,
+            ),
         ] {
             let err = contracts_from_overrides(mr, None, ir, env).expect_err("not the book");
             assert_eq!(
@@ -134,7 +146,10 @@ fn an_override_that_is_not_the_books_entry_refuses_the_boot_by_name() {
             );
             let text = err.to_string();
             assert!(text.contains(var), "{text}");
-            assert!(text.contains(ENV_ENVIRONMENT), "says how it is allowed: {text}");
+            assert!(
+                text.contains(ENV_ENVIRONMENT),
+                "says how it is allowed: {text}"
+            );
             assert!(!text.contains(OTHER_A), "the value is not repeated: {text}");
         }
     }
