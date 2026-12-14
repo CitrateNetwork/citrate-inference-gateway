@@ -141,10 +141,7 @@ async fn estimate_cost_encodes_selector_and_args() {
     let call = &calls[3];
     assert_eq!(call["method"].as_str(), Some("eth_call"));
     let params = &call["params"][0];
-    assert_eq!(
-        params["to"].as_str(),
-        Some(FIXTURE_ORACLE)
-    );
+    assert_eq!(params["to"].as_str(), Some(FIXTURE_ORACLE));
     let data_hex = params["data"].as_str().expect("data hex");
     let data = hex::decode(data_hex.trim_start_matches("0x")).expect("hex");
     // First 4 bytes = keccak of sig. Just check size + presence of
