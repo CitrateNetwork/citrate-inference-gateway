@@ -157,7 +157,13 @@ async fn spawn_oracle_rpc(oracle: Oracle) -> (String, Arc<AtomicUsize>) {
 }
 
 fn queries(url: String) -> HttpChainQueries {
-    HttpChainQueries::new(url, ContractAddresses::default())
+    // A fixture oracle address for the mock RPC: the live network's address
+    // book has no pricing oracle, and these tests are about freshness.
+    let contracts = ContractAddresses {
+        pricing_oracle: Some("0x00000000000000000000000000000000000c0de1".to_string()),
+        ..ContractAddresses::default()
+    };
+    HttpChainQueries::new(url, contracts)
 }
 
 async fn quote(url: String) -> Result<U256, GatewayError> {

@@ -12,12 +12,15 @@
 # Usage:
 #   bash scripts/sync-addresses.sh           — overwrite the vendored copy
 #   bash scripts/sync-addresses.sh --check   — CI gate (exit 1 on drift)
+#   CITRATE_CHAIN_DIR=/path/to/citrate-chain bash scripts/sync-addresses.sh
 #
 # Requires: jq.
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-CANONICAL="$(cd "${REPO_ROOT}/.." && pwd)/citrate-chain/contracts/addresses/40204.json"
+# The citrate-chain checkout: CITRATE_CHAIN_DIR when set, else the sibling directory.
+CHAIN_DIR="${CITRATE_CHAIN_DIR:-$(cd "${REPO_ROOT}/.." && pwd)/citrate-chain}"
+CANONICAL="${CHAIN_DIR}/contracts/addresses/40204.json"
 VENDORED="${REPO_ROOT}/gateway/src/generated/addresses.json"
 
 CHECK_MODE=0
@@ -30,7 +33,7 @@ command -v jq >/dev/null || { err "jq is required"; exit 1; }
 
 if [[ ! -f "$CANONICAL" ]]; then
   err "canonical not found at $CANONICAL"
-  err "  Make sure citrate-chain is a sibling of this repo under Citrate-Labs/."
+  err "  Make sure citrate-chain is a sibling of this repo under Citrate-Labs/, or set CITRATE_CHAIN_DIR."
   exit 1
 fi
 
@@ -40,11 +43,32 @@ if [[ "$chain_id" != "40204" ]]; then
   err "canonical chainId is '$chain_id', expected 40204"
   exit 1
 fi
-for key in contracts aaStack; do
+# A `bookKind: "tok1b"` book has no `aaStack` section (its account contracts are entries of
+# `contracts`) and names its block 0 and its block-0 accounts. A book with no `bookKind`
+# (r1005 to r1007) must carry `aaStack`.
+book_kind=$(jq -r '.bookKind // empty' "$CANONICAL")
+case "$book_kind" in
+  tok1b) required_keys="contracts genesisHash accounts" ;;
+  "")    required_keys="contracts aaStack" ;;
+  *)     err "canonical bookKind is '$book_kind'; this script reads 'tok1b' or a book with no bookKind"; exit 1 ;;
+esac
+for key in $required_keys; do
   if ! jq -e --arg k "$key" 'has($k)' "$CANONICAL" >/dev/null; then
     err "canonical missing required key: $key"; exit 1
   fi
 done
+if [[ "$(jq -r '.placeholder // false' "$CANONICAL")" == "true" ]]; then
+  err "canonical is a placeholder book, not a network's book"; exit 1
+fi
+if [[ "$book_kind" == "tok1b" ]] && ! jq -e '.genesisHash | test("^0x[0-9a-f]{64}$")' "$CANONICAL" >/dev/null; then
+  err "canonical genesisHash is not a 32-byte hex"; exit 1
+fi
+# Every entry of an address section is a 20-byte hex; absent sections are skipped.
+bad=$(jq -r '[(.contracts // {}), (.aaStack // {}), (.accounts // {}), (.governance // {}), (.genesis // {}), (.precompiles // {})]
+  | map(to_entries[]) | map(select((.value | type) != "string" or (.value | test("^0x[0-9a-fA-F]{40}$") | not))) | map(.key) | join(", ")' "$CANONICAL")
+if [[ -n "$bad" ]]; then
+  err "canonical has a malformed address for: $bad"; exit 1
+fi
 
 # Normalize to stable JSON (sorted keys, 2-space indent, trailing newline).
 NORMALIZED=$(jq --sort-keys '.' "$CANONICAL")
@@ -66,6 +90,6 @@ fi
 mkdir -p "$(dirname "$VENDORED")"
 printf '%s\n' "$NORMALIZED" > "$VENDORED"
 contracts=$(jq -r '.contracts | length' "$VENDORED")
-aa=$(jq -r '.aaStack | length' "$VENDORED")
+aa=$(jq -r '(.aaStack // {}) | length' "$VENDORED")
 log "wrote $VENDORED"
 log "  contracts: $contracts, aaStack: $aa"
