@@ -20,12 +20,21 @@ const ADDRESS_TABLE_JSON: &str = include_str!("generated/addresses.json");
 /// Subset of the canonical table the gateway reads. Anything outside
 /// `contracts` + `aaStack` is ignored — the gateway doesn't care about
 /// precompiles or genesis-allocations.
+///
+/// `aaStack` is a section of the r1005 to r1007 books only. A
+/// `bookKind: "tok1b"` book has no such section (its account contracts are
+/// entries of `contracts`), so it is optional here and empty when absent.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct CanonicalTable {
     contracts: BTreeMap<String, String>,
+    #[serde(default)]
     aa_stack: BTreeMap<String, String>,
 }
+
+/// Reason text for a price read on a network whose address book has no
+/// `ComputePricingOracle`. Carried by `GatewayError::PricingUnavailable`.
+pub const PRICING_ORACLE_NOT_ON_NETWORK: &str = "ComputePricingOracle is not on this network";
 
 static ADDRESS_TABLE: Lazy<CanonicalTable> = Lazy::new(|| {
     // The vendored JSON is bundled with the binary at build time and is
@@ -35,22 +44,30 @@ static ADDRESS_TABLE: Lazy<CanonicalTable> = Lazy::new(|| {
         .expect("src/generated/addresses.json is malformed at build time")
 });
 
-/// Look up a contract address by canonical name. Searches `contracts`
-/// first, then `aaStack`. Returns the address as a lowercase 0x-prefixed
-/// hex string.
-fn canonical_address(name: &str) -> String {
+/// The address the vendored book gives a contract name, or `None` when this
+/// network's book does not carry it. Searches `contracts` first, then
+/// `aaStack`. A caller treats `None` as "not on this network"; it never
+/// substitutes an address from another network or a zero address.
+pub fn address_on_network(name: &str) -> Option<String> {
     ADDRESS_TABLE
         .contracts
         .get(name)
         .or_else(|| ADDRESS_TABLE.aa_stack.get(name))
-        .unwrap_or_else(|| {
-            panic!(
-                "canonical address table missing {name:?} (vendored \
-                 src/generated/addresses.json may be stale — run \
-                 `bash scripts/sync-addresses.sh`)"
-            )
-        })
-        .clone()
+        .cloned()
+}
+
+/// Look up a contract the gateway cannot run without. Returns the address
+/// as a lowercase 0x-prefixed hex string; panics when the book lacks it
+/// (the `contract_defaults_come_from_canonical_table` test pins the names,
+/// so a book without one fails the build's tests, not a running service).
+fn canonical_address(name: &str) -> String {
+    address_on_network(name).unwrap_or_else(|| {
+        panic!(
+            "canonical address table missing {name:?} (vendored \
+             src/generated/addresses.json may be stale — run \
+             `bash scripts/sync-addresses.sh`)"
+        )
+    })
 }
 
 /// Top-level gateway configuration.
@@ -86,8 +103,11 @@ pub struct GatewayConfig {
 pub struct ContractAddresses {
     /// `ModelRegistry` — model metadata + IPFS CID lookup.
     pub model_registry: String,
-    /// `ComputePricingOracle` — wei-cost estimation per job.
-    pub pricing_oracle: String,
+    /// `ComputePricingOracle` — wei-cost estimation per job. `None` when
+    /// this network has no pricing oracle: every price read then fails
+    /// closed with [`PRICING_ORACLE_NOT_ON_NETWORK`] and no chain call.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pricing_oracle: Option<String>,
     /// `InferenceRouter` — per-model provider list + endpoint URLs.
     pub inference_router: String,
 }
@@ -99,7 +119,7 @@ impl Default for ContractAddresses {
         // Override via env on any non-canonical chain.
         Self {
             model_registry: canonical_address("ModelRegistry"),
-            pricing_oracle: canonical_address("ComputePricingOracle"),
+            pricing_oracle: address_on_network("ComputePricingOracle"),
             inference_router: canonical_address("InferenceRouter"),
         }
     }
@@ -158,7 +178,6 @@ mod tests {
         // Addresses are non-empty 0x-prefixed 20-byte hex.
         for (name, addr) in [
             ("model_registry", &c.model_registry),
-            ("pricing_oracle", &c.pricing_oracle),
             ("inference_router", &c.inference_router),
         ] {
             assert!(
@@ -166,10 +185,60 @@ mod tests {
                 "{name} is not a 20-byte hex: {addr}"
             );
         }
-        // Sanity: pricing_oracle is NOT the same as model_registry or
-        // inference_router (would catch a rename collision in the canonical).
-        assert_ne!(c.pricing_oracle, c.model_registry);
-        assert_ne!(c.pricing_oracle, c.inference_router);
+        assert_ne!(c.model_registry, c.inference_router);
+        // The pricing oracle is optional: present only when the book has it,
+        // and then a 20-byte hex distinct from the other two (would catch a
+        // rename collision in the canonical).
+        assert_eq!(c.pricing_oracle, address_on_network("ComputePricingOracle"));
+        if let Some(oracle) = &c.pricing_oracle {
+            assert!(oracle.starts_with("0x") && oracle.len() == 42);
+            assert_ne!(oracle, &c.model_registry);
+            assert_ne!(oracle, &c.inference_router);
+        }
+    }
+
+    #[test]
+    fn a_name_the_book_lacks_is_absent_not_a_placeholder() {
+        assert_eq!(address_on_network("DefinitelyNotAContractName"), None);
+        assert_eq!(address_on_network(""), None);
+        assert!(address_on_network("ModelRegistry").is_some());
+    }
+
+    #[test]
+    fn a_book_with_no_aa_section_parses() {
+        let t: CanonicalTable = serde_json::from_str(
+            r#"{"chainId":40204,"bookKind":"tok1b","contracts":{"ModelRegistry":"0x0000000000000000000000000000000000000001"}}"#,
+        )
+        .expect("a tok1b-shaped book parses");
+        assert!(t.aa_stack.is_empty());
+        assert_eq!(t.contracts.len(), 1);
+        // The r1007 shape still parses.
+        let t: CanonicalTable = serde_json::from_str(
+            r#"{"contracts":{},"aaStack":{"EntryPoint":"0x0000000000000000000000000000000000000002"}}"#,
+        )
+        .expect("a book with aaStack parses");
+        assert_eq!(t.aa_stack.len(), 1);
+    }
+
+    #[test]
+    fn an_absent_pricing_oracle_round_trips_as_absent() {
+        let c = ContractAddresses {
+            model_registry: "0x0000000000000000000000000000000000000001".to_string(),
+            pricing_oracle: None,
+            inference_router: "0x0000000000000000000000000000000000000003".to_string(),
+        };
+        let json = serde_json::to_string(&c).expect("ser");
+        assert!(!json.contains("pricing_oracle"));
+        let back: ContractAddresses = serde_json::from_str(&json).expect("de");
+        assert_eq!(back.pricing_oracle, None);
+        let toml_back: ContractAddresses = toml::from_str(
+            r#"
+            model_registry = "0x0000000000000000000000000000000000000001"
+            inference_router = "0x0000000000000000000000000000000000000003"
+            "#,
+        )
+        .expect("a config with no pricing oracle parses");
+        assert_eq!(toml_back.pricing_oracle, None);
     }
 
     #[test]

@@ -267,8 +267,12 @@ async fn run_marketplace() -> Result<(), Box<dyn std::error::Error>> {
         contracts: ContractAddresses {
             model_registry: env::var("CITRATE_GATEWAY_MODEL_REGISTRY")
                 .unwrap_or_else(|_| ContractAddresses::default().model_registry),
+            // Unset or empty: the address book's oracle, which is absent on a
+            // network that has none (price reads then refuse by name).
             pricing_oracle: env::var("CITRATE_GATEWAY_PRICING_ORACLE")
-                .unwrap_or_else(|_| ContractAddresses::default().pricing_oracle),
+                .ok()
+                .filter(|v| !v.trim().is_empty())
+                .or_else(|| ContractAddresses::default().pricing_oracle),
             inference_router: env::var("CITRATE_GATEWAY_INFERENCE_ROUTER")
                 .unwrap_or_else(|_| ContractAddresses::default().inference_router),
         },
@@ -288,6 +292,13 @@ async fn run_marketplace() -> Result<(), Box<dyn std::error::Error>> {
         mode = "marketplace",
         "citrate-inference-gateway starting"
     );
+
+    if config.contracts.pricing_oracle.is_none() {
+        tracing::warn!(
+            reason = citrate_gateway::config::PRICING_ORACLE_NOT_ON_NETWORK,
+            "no pricing oracle in the address book: every priced request is refused (503) until one exists"
+        );
+    }
 
     let listen_addr = config.listen_addr.clone();
     let app = build_router(config).await;

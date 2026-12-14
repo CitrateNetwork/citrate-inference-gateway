@@ -94,7 +94,7 @@ local devnet — override for testnet / mainnet.
 | `CITRATE_GATEWAY_RPC_URL` | `http://127.0.0.1:8545` | JSON-RPC endpoint |
 | `CITRATE_GATEWAY_LISTEN_ADDR` | `127.0.0.1:9800` | HTTP listen socket. Loopback by default (SECREM-01 SVC-5); set `0.0.0.0:9800` for an intentional remote/container bind — logs a warning when bound non-loopback. |
 | `CITRATE_GATEWAY_MODEL_REGISTRY` | deployed-addresses default | ModelRegistry contract |
-| `CITRATE_GATEWAY_PRICING_ORACLE` | deployed-addresses default | ComputePricingOracle |
+| `CITRATE_GATEWAY_PRICING_ORACLE` | the address book's entry, absent on a network with no oracle | ComputePricingOracle. When absent and unset, every priced request is refused with 503 "pricing unavailable: ComputePricingOracle is not on this network" and no chain call |
 | `CITRATE_GATEWAY_INFERENCE_ROUTER` | deployed-addresses default | InferenceRouter |
 | `CITRATE_GATEWAY_MODE` | `marketplace` | `local-proxy` or `marketplace` (§1) |
 | `CITRATE_GATEWAY_KEYSTORE_PATH` | — | RocksDB key/balance store dir (`0700`); required for the durable store (§1.1) |

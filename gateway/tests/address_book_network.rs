@@ -39,3 +39,19 @@ fn contract_defaults_load_from_a_book_with_no_aa_section() {
         b["contracts"]["InferenceRouter"].as_str()
     );
 }
+
+#[test]
+fn a_contract_the_book_lacks_has_no_default_address() {
+    // The pricing oracle default is the book's entry or nothing: never an address from
+    // another network, never a zero address.
+    let b = book();
+    let c = ContractAddresses::default();
+    assert_eq!(
+        c.pricing_oracle.as_deref(),
+        b["contracts"]["ComputePricingOracle"].as_str()
+    );
+    assert_eq!(
+        citrate_gateway::config::address_on_network("ComputePricingOracle").as_deref(),
+        b["contracts"]["ComputePricingOracle"].as_str()
+    );
+}

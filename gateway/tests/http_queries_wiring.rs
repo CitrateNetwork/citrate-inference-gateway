@@ -17,6 +17,7 @@ use serde_json::Value;
 use tokio::net::TcpListener;
 
 use citrate_gateway::config::ContractAddresses;
+use citrate_gateway::error::GatewayError;
 use citrate_gateway::queries::{ChainQueries, HttpChainQueries};
 
 /// Mock RPC server: returns a single canned response per request.
@@ -68,8 +69,49 @@ async fn spawn_mock_rpc(
     (addr, captured)
 }
 
+/// A fixture oracle address for the mock RPC. The address book of the live
+/// network has no `ComputePricingOracle`, so the wire-shape tests name one
+/// here; it is never sent to a real chain.
+const FIXTURE_ORACLE: &str = "0x00000000000000000000000000000000000c0de1";
+
 fn contracts_default() -> ContractAddresses {
-    ContractAddresses::default()
+    ContractAddresses {
+        pricing_oracle: Some(FIXTURE_ORACLE.to_string()),
+        ..ContractAddresses::default()
+    }
+}
+
+#[tokio::test]
+async fn estimate_cost_with_no_oracle_refuses_by_name_and_calls_nothing() {
+    let (rpc_addr, captured) = spawn_mock_rpc(serde_json::json!(format!("0x{:064x}", 42u64))).await;
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+
+    let contracts = ContractAddresses {
+        pricing_oracle: None,
+        ..ContractAddresses::default()
+    };
+    let q = HttpChainQueries::new(format!("http://{}", rpc_addr), contracts);
+    let err = q
+        .estimate_cost(ethereum_types::H256::from([0xab; 32]), 100, 200, 1)
+        .await
+        .expect_err("no oracle, no price");
+    assert!(matches!(err, GatewayError::PricingUnavailable(_)));
+    assert!(err
+        .to_string()
+        .contains(citrate_gateway::config::PRICING_ORACLE_NOT_ON_NETWORK));
+    assert_eq!(err.http_status(), 503);
+    // Nothing was read from the chain: no freshness read, no price read.
+    assert_eq!(captured.lock().await.len(), 0);
+}
+
+#[test]
+fn the_default_oracle_is_the_books_or_absent() {
+    let book: serde_json::Value =
+        serde_json::from_str(include_str!("../src/generated/addresses.json")).expect("book");
+    let from_book = book["contracts"]["ComputePricingOracle"]
+        .as_str()
+        .map(str::to_string);
+    assert_eq!(ContractAddresses::default().pricing_oracle, from_book);
 }
 
 #[tokio::test]
@@ -101,7 +143,7 @@ async fn estimate_cost_encodes_selector_and_args() {
     let params = &call["params"][0];
     assert_eq!(
         params["to"].as_str(),
-        Some(contracts_default().pricing_oracle.as_str())
+        Some(FIXTURE_ORACLE)
     );
     let data_hex = params["data"].as_str().expect("data hex");
     let data = hex::decode(data_hex.trim_start_matches("0x")).expect("hex");

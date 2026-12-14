@@ -219,12 +219,21 @@ impl HttpChainQueries {
         self
     }
 
+    /// The pricing oracle of this network, or a named refusal when its
+    /// address book has none. No chain call is made for an absent oracle.
+    fn pricing_oracle(&self) -> Result<&str, GatewayError> {
+        self.contracts.pricing_oracle.as_deref().ok_or_else(|| {
+            GatewayError::PricingUnavailable(
+                crate::config::PRICING_ORACLE_NOT_ON_NETWORK.to_string(),
+            )
+        })
+    }
+
     /// X21: read a v1 `ComputePricingOracle` per-track update block
     /// (`lastComputeUpdateBlock()` / `lastSaltUpdateBlock()`).
     async fn oracle_track_block(&self, sig: &str) -> Result<u64, GatewayError> {
-        let result = self
-            .eth_call(&self.contracts.pricing_oracle, &selector(sig))
-            .await?;
+        let oracle = self.pricing_oracle()?;
+        let result = self.eth_call(oracle, &selector(sig)).await?;
         if result.len() != 32 {
             return Err(GatewayError::PricingUnavailable(format!(
                 "{sig}: expected a 32-byte uint256, got {} bytes",
@@ -454,6 +463,8 @@ impl ChainQueries for HttpChainQueries {
         output_tokens: u32,
         tier: u8,
     ) -> Result<U256, GatewayError> {
+        // No oracle on this network: refuse by name before any chain call.
+        let oracle = self.pricing_oracle()?.to_string();
         // X21: no quote and no charge on a stale or unset price. Checked
         // before the price is read, on every call.
         self.require_fresh_price().await?;
@@ -468,7 +479,7 @@ impl ChainQueries for HttpChainQueries {
         tier_word[31] = tier;
         data.extend_from_slice(&tier_word);
 
-        let result = self.eth_call(&self.contracts.pricing_oracle, &data).await?;
+        let result = self.eth_call(&oracle, &data).await?;
         if result.len() != 32 {
             return Err(GatewayError::PricingUnavailable(format!(
                 "expected 32-byte uint256, got {} bytes",
