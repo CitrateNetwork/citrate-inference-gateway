@@ -93,9 +93,10 @@ local devnet — override for testnet / mainnet.
 | `CITRATE_GATEWAY_CHAIN_ID` | `40204` | Citrate testnet chain id |
 | `CITRATE_GATEWAY_RPC_URL` | `http://127.0.0.1:8545` | JSON-RPC endpoint |
 | `CITRATE_GATEWAY_LISTEN_ADDR` | `127.0.0.1:9800` | HTTP listen socket. Loopback by default (SECREM-01 SVC-5); set `0.0.0.0:9800` for an intentional remote/container bind — logs a warning when bound non-loopback. |
-| `CITRATE_GATEWAY_MODEL_REGISTRY` | deployed-addresses default | ModelRegistry contract |
-| `CITRATE_GATEWAY_PRICING_ORACLE` | the address book's entry, absent on a network with no oracle | ComputePricingOracle. When absent and unset, every priced request is refused with 503 "pricing unavailable: ComputePricingOracle is not on this network" and no chain call |
-| `CITRATE_GATEWAY_INFERENCE_ROUTER` | deployed-addresses default | InferenceRouter |
+| `CITRATE_GATEWAY_MODEL_REGISTRY` | the address book's entry | ModelRegistry contract. Unset or empty means the book. A set value must be `0x` followed by 40 hex characters and not the zero address, or the gateway refuses to start and names the variable. A value that is not the book's entry also refuses the start, unless `CITRATE_ENV` is `development` or `test`; then it is used and logged at boot (variable, value, book entry) |
+| `CITRATE_GATEWAY_PRICING_ORACLE` | the address book's entry, absent on a network with no oracle | ComputePricingOracle. When absent and unset, every priced request is refused with 503 "pricing unavailable: ComputePricingOracle is not on this network" and no chain call. A set value is checked like `CITRATE_GATEWAY_MODEL_REGISTRY`. On a network whose book has no oracle, any value is "not the book's entry" and refuses the start outside `development` and `test` |
+| `CITRATE_GATEWAY_INFERENCE_ROUTER` | the address book's entry | InferenceRouter. Checked like `CITRATE_GATEWAY_MODEL_REGISTRY` |
+| `CITRATE_ENV` | unset (treated as production for this rule) | Names the deployment environment: `production`, `development` or `test`. Only `development` and `test` allow a contract-address override that is not the address book's entry (a local chain needs its own addresses). Unset, empty and any other value refuse it. The boot log says when overrides are allowed and lists each one in effect. A production host leaves it unset or sets `production` |
 | `CITRATE_GATEWAY_MODE` | `marketplace` | `local-proxy` or `marketplace` (§1) |
 | `CITRATE_GATEWAY_KEYSTORE_PATH` | — | RocksDB key/balance store dir (`0700`); required for the durable store (§1.1) |
 | `GATEWAY_STORE_KEY_FILE` | `<keystore>.master.key` | Master key file for at-rest encryption (§1.1) |

@@ -69,6 +69,10 @@ CITRATE_GATEWAY_LISTEN_ADDR=127.0.0.1:9800 \
 **marketplace mode** — dispatch on a local chain:
 
 ```bash
+# Against a local chain: its contracts are not the address book's, so the three address
+# variables are overrides and need CITRATE_ENV=development (or test). Against the public
+# network leave all four unset: unset means the address book.
+CITRATE_ENV=development \
 CITRATE_GATEWAY_MODE=marketplace \
 CITRATE_GATEWAY_RPC_URL=http://localhost:8545 \
 CITRATE_GATEWAY_CHAIN_ID=40204 \

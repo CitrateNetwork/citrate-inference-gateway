@@ -35,7 +35,6 @@
 use std::env;
 use std::sync::Arc;
 
-use citrate_gateway::config::ContractAddresses;
 use citrate_gateway::keystore::PersistentKeyStore;
 use citrate_gateway::local_proxy::{build_local_proxy_router, LocalProxyState};
 use citrate_gateway::member_keys::MemberKeyConfig;
@@ -247,7 +246,43 @@ fn env_number_or_zero(name: &str, default: u64) -> Result<u64, Box<dyn std::erro
     }
 }
 
+/// The three contract-address overrides from the process environment, checked against the
+/// vendored address book for the environment `citrate_env` names.
+fn read_contract_addresses(
+    citrate_env: Option<&str>,
+) -> Result<
+    (
+        citrate_gateway::config::ContractAddresses,
+        Vec<citrate_gateway::config::AddressOverride>,
+    ),
+    citrate_gateway::config::AddressOverrideError,
+> {
+    use citrate_gateway::config::{
+        contracts_from_overrides, override_text, ENV_INFERENCE_ROUTER, ENV_MODEL_REGISTRY,
+        ENV_PRICING_ORACLE,
+    };
+    let model_registry = override_text(ENV_MODEL_REGISTRY, env::var_os(ENV_MODEL_REGISTRY))?;
+    let pricing_oracle = override_text(ENV_PRICING_ORACLE, env::var_os(ENV_PRICING_ORACLE))?;
+    let inference_router = override_text(ENV_INFERENCE_ROUTER, env::var_os(ENV_INFERENCE_ROUTER))?;
+    contracts_from_overrides(
+        model_registry.as_deref(),
+        pricing_oracle.as_deref(),
+        inference_router.as_deref(),
+        citrate_env,
+    )
+}
+
 async fn run_marketplace() -> Result<(), Box<dyn std::error::Error>> {
+    // Contract addresses: the vendored address book. An override must be a well-formed,
+    // non-zero address, and one that is not the book's entry refuses the boot unless
+    // CITRATE_ENV names development or test.
+    let citrate_env = env::var(citrate_gateway::config::ENV_ENVIRONMENT).ok();
+    let (contracts, address_overrides) = read_contract_addresses(citrate_env.as_deref())
+        .map_err(|e| {
+            tracing::error!(error = %e, "REFUSING TO START: a contract-address override is not usable");
+            e
+        })?;
+
     let config = GatewayConfig {
         chain_id: env::var("CITRATE_GATEWAY_CHAIN_ID")
             .ok()
@@ -264,18 +299,7 @@ async fn run_marketplace() -> Result<(), Box<dyn std::error::Error>> {
         // explicitly; that path logs a warning below.
         listen_addr: env::var("CITRATE_GATEWAY_LISTEN_ADDR")
             .unwrap_or_else(|_| "127.0.0.1:9800".to_string()),
-        contracts: ContractAddresses {
-            model_registry: env::var("CITRATE_GATEWAY_MODEL_REGISTRY")
-                .unwrap_or_else(|_| ContractAddresses::default().model_registry),
-            // Unset or empty: the address book's oracle, which is absent on a
-            // network that has none (price reads then refuse by name).
-            pricing_oracle: env::var("CITRATE_GATEWAY_PRICING_ORACLE")
-                .ok()
-                .filter(|v| !v.trim().is_empty())
-                .or_else(|| ContractAddresses::default().pricing_oracle),
-            inference_router: env::var("CITRATE_GATEWAY_INFERENCE_ROUTER")
-                .unwrap_or_else(|_| ContractAddresses::default().inference_router),
-        },
+        contracts,
         // X21: oracle staleness bound in seconds (default 900). env_number
         // refuses 0 and non-integers at boot.
         oracle_staleness_seconds: env_number(
@@ -292,6 +316,23 @@ async fn run_marketplace() -> Result<(), Box<dyn std::error::Error>> {
         mode = "marketplace",
         "citrate-inference-gateway starting"
     );
+
+    if citrate_gateway::config::overrides_allowed(citrate_env.as_deref()) {
+        tracing::warn!(
+            citrate_env = citrate_env.as_deref().unwrap_or(""),
+            overrides_in_effect = address_overrides.len(),
+            "contract-address overrides are ALLOWED because CITRATE_ENV names a development or \
+             test environment; a production host must not set it to either"
+        );
+    }
+    for o in &address_overrides {
+        tracing::warn!(
+            variable = o.var,
+            address = %o.value,
+            book = o.book.as_deref().unwrap_or("none"),
+            "contract-address override in effect: this is not the address book's entry"
+        );
+    }
 
     if config.contracts.pricing_oracle.is_none() {
         tracing::warn!(
