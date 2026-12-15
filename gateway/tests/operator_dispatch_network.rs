@@ -49,11 +49,17 @@ fn text(bytes: &[u8]) -> String {
 
 fn dispatch(keystore: &Path, password_args: &[&str], extra_env: &[(&str, &str)]) -> Output {
     let mut c = admin();
-    c.args(["operator-dispatch", "--rpc", CLOSED_RPC, "--pool", SOME_POOL])
-        .arg("--keystore")
-        .arg(keystore)
-        .args(password_args)
-        .args(["--pool-id", "1"]);
+    c.args([
+        "operator-dispatch",
+        "--rpc",
+        CLOSED_RPC,
+        "--pool",
+        SOME_POOL,
+    ])
+    .arg("--keystore")
+    .arg(keystore)
+    .args(password_args)
+    .args(["--pool-id", "1"]);
     for (k, v) in extra_env {
         c.env(k, v);
     }

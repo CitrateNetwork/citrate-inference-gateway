@@ -110,8 +110,9 @@ enum Cmd {
         dry_run: bool,
     },
     /// DEV/TESTNET: generate a fresh encrypted operator keystore (V3, scrypt +
-    /// AES-128-CTR) and print the operator address to fund. NOT for mainnet —
-    /// mainnet custody is AWS KMS.
+    /// AES-128-CTR) and print the operator address. NOT for mainnet —
+    /// mainnet custody is AWS KMS. Where pool dispatch is not on this network
+    /// the tool says so and does not say to fund the address.
     OperatorKeygen {
         /// Output keystore file path, e.g. `./operator.keystore.json`.
         #[arg(long)]
@@ -125,6 +126,8 @@ enum Cmd {
     },
     /// DEV/TESTNET: dry-run a pool dispatch — load the encrypted operator
     /// keystore, sign `requestPoolCompute`, submit it, print the tx hash.
+    /// Refused by name, before any password or keystore is read, when the
+    /// address book has no ComputePool or is a tok1b book ("not on this network").
     OperatorDispatch {
         /// JSON-RPC endpoint, e.g. `https://rpc.citrate.ai`.
         #[arg(long, env = "CITRATE_GATEWAY_RPC_URL")]
@@ -481,7 +484,13 @@ fn operator_keygen(
     };
     eprintln!("Wrote encrypted operator keystore → {}", path.display());
     eprintln!("⚠ DEV/TESTNET custody only — mainnet uses AWS KMS.");
-    eprintln!("Operator address (fund this on testnet):");
+    match citrate_gateway::config::operator_pool_dispatch_refusal() {
+        Some(reason) => eprintln!(
+            "Operator address ({reason}; funding an operator key address is not on this network, \
+             do not send SALT to it):"
+        ),
+        None => eprintln!("Operator address (fund this on testnet):"),
+    }
     println!("0x{}", hex::encode(signer.address().as_bytes()));
     ExitCode::SUCCESS
 }
@@ -510,7 +519,19 @@ fn parse_h160(s: &str) -> Result<H160, String> {
 }
 
 /// DEV/TESTNET: load the encrypted keystore signer + submit one `requestPoolCompute`.
+///
+/// The address book decides first: when it has no ComputePool, or is a tok1b book, the command
+/// stops here with the named reason. Nothing is read (password, password file, keystore),
+/// nothing is signed and nothing is sent. `--pool`, `CITRATE_GATEWAY_COMPUTE_POOL` and
+/// `CITRATE_ENV` do not change that.
 fn operator_dispatch(a: OperatorDispatchArgs) -> ExitCode {
+    if let Some(reason) = citrate_gateway::config::operator_pool_dispatch_refusal() {
+        eprintln!(
+            "refused: {reason}. No password or keystore was read, nothing was signed and \
+             nothing was sent."
+        );
+        return ExitCode::from(1);
+    }
     let password = match resolve_password(a.password, a.password_file) {
         Ok(p) => p,
         Err(e) => {
