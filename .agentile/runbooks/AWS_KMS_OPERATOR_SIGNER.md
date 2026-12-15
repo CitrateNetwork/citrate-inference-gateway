@@ -17,6 +17,15 @@ over SigV4 + the gateway's own reqwest (audit-clean — no AWS-SDK rustls).
 > custody (the handoff requirement). This runbook gets you to a *validated* signer
 > on anvil/dev; the funded-deploy step waits on that review.
 
+> **Current network (chain id 40204), added 2026-12-14:** the operator funding
+> steps (§5 and A.3) and the pool dispatch dry run (A.4) are **not applicable on
+> the current network**. Funding an operator key address is not on this network,
+> and the address book vendored at `gateway/src/generated/addresses.json` has no
+> ComputePool. Do not send SALT to an operator address there. Creating and
+> validating a signer (§§1 to 4, A.1) sends nothing and is unaffected. The
+> funding and dispatch text below is kept as the record for a network that
+> carries this path.
+
 ## 1. Create the KMS key (asymmetric secp256k1, sign/verify)
 
 ```bash
@@ -89,6 +98,9 @@ Troubleshooting:
 
 ## 5. Fund the operator wallet
 
+> **Not applicable on the current network** (chain id 40204): funding an operator
+> key address is not on this network. Do not send SALT to the operator address.
+
 The operator address (from step 4) needs SALT on the target chain to pay
 `requestPoolCompute`'s `msg.value`. Top it up; the per-epoch spend cap
 (`CITRATE_GATEWAY_OPERATOR_SPEND_CAP_WEI`) bounds the blast radius.
@@ -121,14 +133,14 @@ writes). It produces byte-identical EIP-155 output to the KMS signer.
 > keeps a plaintext key path out of production. Do **not** set
 > `CITRATE_GATEWAY_ALLOW_LOCAL_SIGNER=1` on a mainnet deploy.
 
-### A.1 Generate the operator keystore + print the address to fund
+### A.1 Generate the operator keystore + print the operator address
 
 ```bash
 echo "a-strong-passphrase" > /run/operator.pw      # keep off argv/history
 cargo run -p citrate-inference-gateway --bin citrate-gateway-admin -- \
   --keystore /tmp/unused \
   operator-keygen --out ./operator.keystore.json --password-file /run/operator.pw
-# → prints "Operator address (fund this on testnet): 0x…"  (stdout = the address)
+# → prints the operator address  (stdout = the address)
 ```
 
 ### A.2 Configure the gateway (env)
@@ -142,12 +154,24 @@ export CITRATE_GATEWAY_OPERATOR_SPEND_CAP_WEI=1000000000000000000   # 1 SALT/epo
 # (leave CITRATE_GATEWAY_KMS_KEY_ID unset — KMS takes precedence if set)
 ```
 
+The ComputePool address above is from an earlier network. The current network's
+address book (chain id 40204) has no ComputePool: there is no value to set for
+`CITRATE_GATEWAY_COMPUTE_POOL` there.
+
 ### A.3 Fund the operator
+
+> **Not applicable on the current network** (chain id 40204): funding an operator
+> key address is not on this network. Do not send SALT to the address from A.1,
+> from the faucet key or from any other wallet.
 
 Send SALT to the address from A.1 (covers `requestPoolCompute`'s `msg.value`
 plus gas). On testnet, fund from the faucet key in `.env.testnet`.
 
 ### A.4 Dry-run a pool dispatch
+
+> **Not applicable on the current network** (chain id 40204): the address book
+> has no ComputePool, so pool dispatch is not on this network. Do not run this
+> command against `https://rpc.citrate.ai`.
 
 `requestPoolCompute` requires an **active pool with `memberCount >= minProviders`**
 and `msg.value >= pricePerUnit`. If none exists yet, create one + join it
@@ -166,6 +190,9 @@ cargo run -p citrate-inference-gateway --bin citrate-gateway-admin -- \
 ```
 
 ### A.5 Worked testnet evidence (2026-06-07, chain 40204)
+
+> History: this run was on an earlier network that used the same chain id. The
+> ComputePool address and the transactions below are not on the current network.
 
 Run end-to-end against the live testnet ComputePool
 (`0x8b36…65d3`), operator key held only in an encrypted keystore:
