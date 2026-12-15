@@ -1,6 +1,6 @@
 ---
 created: 2026-04-23T00:00:00Z
-last_updated: 2026-07-16
+last_updated: 2026-12-14
 branch: feat/compute-marketplace-buildout
 author: saulbuilds
 sprint: CM-03
@@ -59,7 +59,10 @@ Outbound dependencies:
 - **Provider HTTPS endpoints** — listed on-chain by
   `InferenceRouter.getProviders(bytes32)` per model hash.
 - **Operator wallet** — the gateway signs `settlePayment` calls with
-  this key; needs SALT to pay gas.
+  this key; needs SALT to pay gas. **Not on this network:** on the
+  current network (chain id 40204, the address book vendored at
+  `gateway/src/generated/addresses.json`) funding an operator key
+  address does not apply. See §7.2.
 
 ### 1.1 Durable key/balance store
 
@@ -117,7 +120,10 @@ Before you flip traffic to a new gateway:
 
 - [ ] Chain RPC reachable: `curl $CITRATE_GATEWAY_RPC_URL -d '{"jsonrpc":"2.0","method":"eth_chainId","params":[],"id":1}' -H 'content-type: application/json'` returns expected chain id
 - [ ] Contract addresses match the active deployment (`DEPLOYED_ADDRESSES.md`)
-- [ ] Operator wallet has **≥ 10 SALT** for settlement gas (see §6 alert threshold)
+- [ ] Operator wallet has **≥ 10 SALT** for settlement gas (see §6 alert threshold).
+      **Not applicable on the current network** (chain id 40204): funding an
+      operator key address is not on this network. Skip this item there and
+      do not send SALT to the operator address (§7.2)
 - [ ] `GET /health` returns `{"ok":true}` after startup
 - [ ] `GET /metrics` returns Prometheus text-exposition with **every**
       metric in §5 listed (even at zero); a missing metric means the
@@ -234,6 +240,10 @@ gateway_operator_salt_grains / 1e18 < 10
 
 Response: top up the operator wallet from the treasury (see §7.2).
 
+**Not applicable on the current network** (chain id 40204). The top-up
+is not on this network, so this alert has no top-up response there. Do
+not send SALT to the operator address; see the note at the head of §7.2.
+
 ### 6.2 Provider pool collapse
 
 ```
@@ -278,6 +288,15 @@ given `batch_id`.
   restart.
 
 ### 7.2 Operator wallet out of SALT
+
+> **Not applicable on the current network.** On chain id 40204 with the
+> address book vendored at `gateway/src/generated/addresses.json`,
+> funding an operator key address is not on this network. Do not send
+> SALT to the operator address from the treasury wallet or from any
+> other wallet, and do not treat a failed settlement there as a wallet
+> that needs a top-up. The procedure below is kept as the record for a
+> network that carries this path; it is not an instruction for the
+> current one.
 
 - Settlement calls fail with `ChainUnavailable` at the x402 layer.
 - Top-up procedure (no CLI yet; manual tx):
