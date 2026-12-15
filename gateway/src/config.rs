@@ -27,6 +27,9 @@ const ADDRESS_TABLE_JSON: &str = include_str!("generated/addresses.json");
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct CanonicalTable {
+    /// The book's kind, for example `tok1b`. Absent in the r1005 to r1007 books.
+    #[serde(default)]
+    book_kind: Option<String>,
     contracts: BTreeMap<String, String>,
     #[serde(default)]
     aa_stack: BTreeMap<String, String>,
@@ -35,6 +38,17 @@ struct CanonicalTable {
 /// Reason text for a price read on a network whose address book has no
 /// `ComputePricingOracle`. Carried by `GatewayError::PricingUnavailable`.
 pub const PRICING_ORACLE_NOT_ON_NETWORK: &str = "ComputePricingOracle is not on this network";
+
+/// Reason text for an operator pool dispatch on a network whose address book has no
+/// `ComputePool`.
+pub const COMPUTE_POOL_NOT_ON_NETWORK: &str = "ComputePool is not on this network";
+
+/// Reason text for an operator pool dispatch signed by an operator key on a `tok1b` network.
+pub const OPERATOR_POOL_DISPATCH_NOT_ON_NETWORK: &str =
+    "operator pool dispatch from an operator key is not on this network";
+
+/// The `bookKind` of a TOK1B address book.
+pub const BOOK_KIND_TOK1B: &str = "tok1b";
 
 static ADDRESS_TABLE: Lazy<CanonicalTable> = Lazy::new(|| {
     // The vendored JSON is bundled with the binary at build time and is
@@ -54,6 +68,39 @@ pub fn address_on_network(name: &str) -> Option<String> {
         .get(name)
         .or_else(|| ADDRESS_TABLE.aa_stack.get(name))
         .cloned()
+}
+
+/// The vendored book's `bookKind`, or `None` when the book does not name one.
+pub fn book_kind() -> Option<&'static str> {
+    ADDRESS_TABLE.book_kind.as_deref()
+}
+
+/// Why an operator pool dispatch (`requestPoolCompute` signed by an operator key, carrying a
+/// payment) is refused for a book of this kind with this `ComputePool` entry, or `None` when
+/// the book carries the path.
+///
+/// * No `ComputePool` entry: [`COMPUTE_POOL_NOT_ON_NETWORK`]. There is no contract to call, and
+///   an address from the command line or the environment does not stand in for the book.
+/// * A `tok1b` book: [`OPERATOR_POOL_DISPATCH_NOT_ON_NETWORK`], whatever the book lists.
+///
+/// A caller checks this before it reads a password or opens a keystore.
+pub fn operator_pool_dispatch_refusal_for(
+    book_kind: Option<&str>,
+    compute_pool: Option<&str>,
+) -> Option<&'static str> {
+    if compute_pool.is_none() {
+        return Some(COMPUTE_POOL_NOT_ON_NETWORK);
+    }
+    if book_kind.is_some_and(|k| k.trim().eq_ignore_ascii_case(BOOK_KIND_TOK1B)) {
+        return Some(OPERATOR_POOL_DISPATCH_NOT_ON_NETWORK);
+    }
+    None
+}
+
+/// [`operator_pool_dispatch_refusal_for`] for the vendored book: the reason an operator pool
+/// dispatch is not on this network, or `None` when it is.
+pub fn operator_pool_dispatch_refusal() -> Option<&'static str> {
+    operator_pool_dispatch_refusal_for(book_kind(), address_on_network("ComputePool").as_deref())
 }
 
 /// Look up a contract the gateway cannot run without. Returns the address
@@ -413,6 +460,63 @@ mod tests {
         )
         .expect("a book with aaStack parses");
         assert_eq!(t.aa_stack.len(), 1);
+    }
+
+    #[test]
+    fn the_book_kind_is_read_from_the_book() {
+        let t: CanonicalTable =
+            serde_json::from_str(r#"{"bookKind":"tok1b","contracts":{}}"#).expect("parses");
+        assert_eq!(t.book_kind.as_deref(), Some("tok1b"));
+        let t: CanonicalTable = serde_json::from_str(r#"{"contracts":{}}"#).expect("parses");
+        assert_eq!(t.book_kind, None);
+        // The vendored book's kind is what the raw file says.
+        let raw: serde_json::Value = serde_json::from_str(ADDRESS_TABLE_JSON).expect("parses");
+        assert_eq!(book_kind(), raw["bookKind"].as_str());
+    }
+
+    #[test]
+    fn pool_dispatch_is_refused_when_the_book_has_no_compute_pool() {
+        for kind in [None, Some("r1007"), Some("tok1b")] {
+            assert_eq!(
+                operator_pool_dispatch_refusal_for(kind, None),
+                Some(COMPUTE_POOL_NOT_ON_NETWORK),
+                "kind {kind:?}"
+            );
+        }
+        assert!(COMPUTE_POOL_NOT_ON_NETWORK.contains("not on this network"));
+    }
+
+    #[test]
+    fn pool_dispatch_is_refused_on_a_tok1b_book_even_if_it_lists_a_compute_pool() {
+        let pool = Some("0x00000000000000000000000000000000000000aa");
+        for kind in ["tok1b", "TOK1B", " tok1b "] {
+            assert_eq!(
+                operator_pool_dispatch_refusal_for(Some(kind), pool),
+                Some(OPERATOR_POOL_DISPATCH_NOT_ON_NETWORK),
+                "kind {kind:?}"
+            );
+        }
+        assert!(OPERATOR_POOL_DISPATCH_NOT_ON_NETWORK.contains("not on this network"));
+    }
+
+    #[test]
+    fn pool_dispatch_is_not_refused_on_a_book_that_carries_it() {
+        let pool = Some("0x00000000000000000000000000000000000000aa");
+        assert_eq!(operator_pool_dispatch_refusal_for(None, pool), None);
+        assert_eq!(
+            operator_pool_dispatch_refusal_for(Some("r1007"), pool),
+            None
+        );
+    }
+
+    #[test]
+    fn the_vendored_book_decides_the_refusal_the_admin_tool_gives() {
+        let raw: serde_json::Value = serde_json::from_str(ADDRESS_TABLE_JSON).expect("parses");
+        let expected = operator_pool_dispatch_refusal_for(
+            raw["bookKind"].as_str(),
+            raw["contracts"]["ComputePool"].as_str(),
+        );
+        assert_eq!(operator_pool_dispatch_refusal(), expected);
     }
 
     #[test]
